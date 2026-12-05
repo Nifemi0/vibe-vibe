@@ -15,6 +15,8 @@ export interface Session {
 export async function issueNonce(db: Queryable, now = new Date()): Promise<{ nonce: string; expiresAt: string }> {
   const nonce = generateSiweNonce();
   const expiresAt = new Date(now.getTime() + NONCE_TTL_MS);
+  // Sweep old nonces so unauthenticated calls can't grow the table forever.
+  await db.query("DELETE FROM siwe_nonces WHERE expires_at < $1", [new Date(now.getTime() - NONCE_TTL_MS)]);
   await db.query("INSERT INTO siwe_nonces (nonce, expires_at) VALUES ($1, $2)", [nonce, expiresAt]);
   return { nonce, expiresAt: expiresAt.toISOString() };
 }

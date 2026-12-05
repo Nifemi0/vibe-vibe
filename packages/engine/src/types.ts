@@ -145,6 +145,16 @@ export interface RunConfig {
   modifiers: MarketModifiers;
   /** How many acts this build of the game contains (only Act 1 exists today). */
   acts: number;
+  /**
+   * Where hidden randomness comes from.
+   * - "seed" (default): everything derives from `seed`. Anyone holding the seed can
+   *   simulate the whole run ahead of time, so these runs are practice only.
+   * - "server": ranked runs. Shuffles, draws, enemy volatility and event gambles come
+   *   from `entropy` the server reveals only after the player commits each turn
+   *   (see ENTROPY_ACTIONS). The map, encounters, rewards and shops still come from
+   *   `seed`, so every daily player walks the same dungeon.
+   */
+  entropy?: "seed" | "server";
 }
 
 export type RoomType =
@@ -304,15 +314,15 @@ export interface RunState {
 
 export type Action =
   | { type: "pick_bonus"; index: number }
-  | { type: "choose_node"; nodeId: string }
+  | { type: "choose_node"; nodeId: string; entropy?: string }
   | { type: "play_card"; uid: number; target?: number; positionId?: number }
   | { type: "shift_leverage"; dir: "up" | "down" }
-  | { type: "end_turn" }
+  | { type: "end_turn"; entropy?: string }
   | { type: "pick_card_reward"; index: number | null }
   | { type: "rest_heal" }
   | { type: "rest_upgrade"; uid: number }
   | { type: "shop_buy_card"; slot: number }
   | { type: "shop_buy_relic" }
   | { type: "shop_remove_card"; uid: number }
-  | { type: "event_choice"; index: number }
+  | { type: "event_choice"; index: number; entropy?: string }
   | { type: "leave" };

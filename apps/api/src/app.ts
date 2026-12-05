@@ -1,4 +1,6 @@
+import { timingSafeEqual } from "node:crypto";
 import cors from "@fastify/cors";
+import rateLimit from "@fastify/rate-limit";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import { z, ZodError } from "zod";
 import { RULES_VERSION } from "@degen/engine";
@@ -7,7 +9,17 @@ import type { Db } from "./db/pool.js";
 import { forbidden, HttpError, notFound, unauthorized, badRequest } from "./errors.js";
 import type { PriceSource } from "./market/priceSource.js";
 import { issueNonce, issueToken, verifySiwe, verifyToken, type Session } from "./services/auth.js";
-import { dailyLeaderboard, getRun, startRun, startRunSchema, submitRun, submitRunSchema, ACTS_AVAILABLE } from "./services/runs.js";
+import {
+  ACTS_AVAILABLE,
+  commitActions,
+  commitSchema,
+  dailyLeaderboard,
+  getRun,
+  startRun,
+  startRunSchema,
+  submitRun,
+  submitRunSchema,
+} from "./services/runs.js";
 import { ensureDailySeed, getDailySeed } from "./services/seeds.js";
 import { balance, history, settleDaily, VIBE_RULES } from "./services/vibe.js";
 import { isDateString, utcDate } from "./time.js";
@@ -24,9 +36,14 @@ export interface AppDeps {
 export function buildApp(deps: AppDeps): FastifyInstance {
   const { config, db, prices } = deps;
   const now = deps.now ?? (() => new Date());
-  const app = Fastify({ logger: deps.logger ?? false, bodyLimit: 4 * 1024 * 1024 });
+  const app = Fastify({ logger: deps.logger ?? false, bodyLimit: 4 * 1024 * 1024, trustProxy: config.TRUST_PROXY === "true" ? true : config.TRUST_PROXY || false,
+  });
 
   void app.register(cors, { origin: config.CORS_ORIGIN.split(",").map((s) => s.trim()) });
+  const limit = config.RATE_LIMIT_PER_MIN;
+  if (limit > 0) void app.register(rateLimit, { max: limit, timeWindow: "1 minute" });
+  /** Tighter per-IP limit for unauthenticated sign-in routes (each nonce is a DB row). */
+  const authLimit = limit > 0 ? { config: { rateLimit: { max: Math.max(5, Math.floor(limit / 5)), timeWindow: "1 minute" } } } : {};
 
   app.setErrorHandler((err, _req, reply) => {
     if (err instanceof HttpError) {
@@ -49,7 +66,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 
   function requireAdmin(req: FastifyRequest): void {
     if (!config.ADMIN_TOKEN) throw notFound();
-    if (req.headers.authorization !== `Bearer ${config.ADMIN_TOKEN}`) throw forbidden();
+    const got = Buffer.from(req.headers.authorization ?? "");
+    const want = Buffer.from(`Bearer ${config.ADMIN_TOKEN}`);
+    if (got.length !== want.length || !timingSafeEqual(got, want)) throw forbidden();
   }
 
   function dateParam(raw: string): string {
@@ -58,91 +77,106 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     return d;
   }
 
-  // --- Meta -----------------------------------------------------------------
-  app.get("/health", async () => {
-    await db.query("SELECT 1");
-    return { ok: true, rulesVersion: RULES_VERSION, priceSource: prices.name };
-  });
+  // Routes live in a child plugin so they register after the rate limiter (which hooks onRoute).
+  void app.register(async (app) => {
+    // --- Meta -----------------------------------------------------------------
+    app.get("/health", async () => {
+      await db.query("SELECT 1");
+      return { ok: true, rulesVersion: RULES_VERSION, priceSource: prices.name };
+    });
 
-  app.get("/rules", async () => ({ rulesVersion: RULES_VERSION, acts: ACTS_AVAILABLE, vibe: VIBE_RULES, chainId: config.CHAIN_ID }));
+    app.get("/rules", async () => ({ rulesVersion: RULES_VERSION, acts: ACTS_AVAILABLE, vibe: VIBE_RULES, chainId: config.CHAIN_ID }));
 
-  // --- Auth (SIWE) ----------------------------------------------------------
-  app.post("/auth/nonce", async () => {
-    const n = await issueNonce(db, now());
-    return { ...n, domain: config.SIWE_DOMAIN, uri: config.SIWE_URI, chainId: config.CHAIN_ID };
-  });
+    // --- Auth (SIWE) ----------------------------------------------------------
+    app.post("/auth/nonce", authLimit, async () => {
+      const n = await issueNonce(db, now());
+      return { ...n, domain: config.SIWE_DOMAIN, uri: config.SIWE_URI, chainId: config.CHAIN_ID };
+    });
 
-  app.post("/auth/verify", async (req) => {
-    const body = z.object({ message: z.string().max(4000), signature: z.string().regex(/^0x[0-9a-fA-F]+$/) }).parse(req.body);
-    const s = await verifySiwe(db, config, body.message, body.signature, now());
-    return { token: await issueToken(config, s), address: s.address, playerId: s.playerId };
-  });
+    app.post("/auth/verify", authLimit, async (req) => {
+      const body = z.object({ message: z.string().max(4000), signature: z.string().regex(/^0x[0-9a-fA-F]+$/) }).parse(req.body);
+      const s = await verifySiwe(db, config, body.message, body.signature, now());
+      return { token: await issueToken(config, s), address: s.address, playerId: s.playerId };
+    });
 
-  app.get("/me", async (req) => {
-    const s = await session(req);
-    return { playerId: s.playerId, address: s.address, vibe: await balance(db, s.playerId) };
-  });
+    app.get("/me", async (req) => {
+      const s = await session(req);
+      return { playerId: s.playerId, address: s.address, vibe: await balance(db, s.playerId) };
+    });
 
-  app.get("/me/vibe", async (req) => {
-    const s = await session(req);
-    return { balance: await balance(db, s.playerId), history: await history(db, s.playerId) };
-  });
+    app.get("/me/vibe", async (req) => {
+      const s = await session(req);
+      return { balance: await balance(db, s.playerId), history: await history(db, s.playerId) };
+    });
 
-  // --- Market Seed ----------------------------------------------------------
-  app.get<{ Params: { date: string } }>("/seeds/:date", async (req) => {
-    const date = dateParam(req.params.date);
-    const today = utcDate(now());
-    const seed = date === today ? await ensureDailySeed(db, date, prices, now()) : await getDailySeed(db, date);
-    if (!seed) throw notFound(`No Market Seed for ${date}`);
-    return seed;
-  });
+    // --- Market Seed ----------------------------------------------------------
+    app.get<{ Params: { date: string } }>("/seeds/:date", async (req) => {
+      const date = dateParam(req.params.date);
+      const today = utcDate(now());
+      const seed = date === today ? await ensureDailySeed(db, date, prices, now()) : await getDailySeed(db, date);
+      if (!seed) throw notFound(`No Market Seed for ${date}`);
+      return seed;
+    });
 
-  // --- Runs -----------------------------------------------------------------
-  app.post("/runs", async (req, reply) => {
-    const s = await session(req);
-    const input = startRunSchema.parse(req.body ?? {});
-    const { run, resumed } = await startRun(db, s.playerId, input, prices, now());
-    return reply.status(resumed ? 200 : 201).send({ run, resumed });
-  });
+    // --- Runs -----------------------------------------------------------------
+    app.post("/runs", async (req, reply) => {
+      const s = await session(req);
+      const input = startRunSchema.parse(req.body ?? {});
+      const started = await startRun(db, s.playerId, input, prices, now());
+      return reply.status(started.resumed ? 200 : 201).send(started);
+    });
 
-  app.get<{ Params: { id: string } }>("/runs/:id", async (req) => {
-    const run = await getRun(db, req.params.id);
-    if (!run) throw notFound("Run not found");
-    if (run.status !== "verified") {
-      const s = await session(req).catch(() => null);
-      if (!s || s.playerId !== run.playerId) throw notFound("Run not found");
-    }
-    const { playerId: _p, ...pub } = run;
-    const actions = run.status === "verified" ? (await db.query("SELECT actions FROM runs WHERE id = $1", [run.id])).rows[0].actions : undefined;
-    return { run: pub, actions };
-  });
+    app.get<{ Params: { id: string } }>("/runs/:id", async (req) => {
+      const run = await getRun(db, req.params.id);
+      if (!run) throw notFound("Run not found");
+      if (run.status !== "verified") {
+        const s = await session(req).catch(() => null);
+        if (!s || s.playerId !== run.playerId) throw notFound("Run not found");
+      }
+      const { playerId: _p, ...pub } = run;
+      // Daily replays stay private until the day is settled, so nobody can copy the
+      // leader's route and picks while the day is still open.
+      let open = run.status === "verified";
+      if (open && run.mode === "daily") open = !!(await getDailySeed(db, run.dailyDate!))?.settledAt;
+      const actions = open ? (await db.query("SELECT actions FROM runs WHERE id = $1", [run.id])).rows[0].actions : undefined;
+      return { run: pub, actions };
+    });
 
-  app.post<{ Params: { id: string } }>("/runs/:id/submit", async (req) => {
-    const s = await session(req);
-    const body = submitRunSchema.parse(req.body);
-    const run = await getRun(db, req.params.id);
-    if (!run) throw notFound("Run not found");
-    return submitRun(db, s.playerId, run.id, body, now());
-  });
+    app.post<{ Params: { id: string } }>("/runs/:id/actions", async (req) => {
+      const s = await session(req);
+      const body = commitSchema.parse(req.body);
+      const run = await getRun(db, req.params.id);
+      if (!run) throw notFound("Run not found");
+      return commitActions(db, s.playerId, run.id, body, now());
+    });
 
-  // --- Leaderboards ---------------------------------------------------------
-  app.get<{ Params: { date: string }; Querystring: { limit?: string; offset?: string } }>("/leaderboard/daily/:date", async (req) => {
-    const date = dateParam(req.params.date);
-    const q = z
-      .object({ limit: z.coerce.number().int().min(1).max(500).default(100), offset: z.coerce.number().int().min(0).default(0) })
-      .parse(req.query);
-    return dailyLeaderboard(db, date, q.limit, q.offset);
-  });
+    app.post<{ Params: { id: string } }>("/runs/:id/submit", async (req) => {
+      const s = await session(req);
+      const body = submitRunSchema.parse(req.body);
+      const run = await getRun(db, req.params.id);
+      if (!run) throw notFound("Run not found");
+      return submitRun(db, s.playerId, run.id, body, now());
+    });
 
-  // --- Admin / jobs ---------------------------------------------------------
-  app.post<{ Params: { date: string } }>("/admin/seeds/:date", async (req) => {
-    requireAdmin(req);
-    return ensureDailySeed(db, dateParam(req.params.date), prices, now());
-  });
+    // --- Leaderboards ---------------------------------------------------------
+    app.get<{ Params: { date: string }; Querystring: { limit?: string; offset?: string } }>("/leaderboard/daily/:date", async (req) => {
+      const date = dateParam(req.params.date);
+      const q = z
+        .object({ limit: z.coerce.number().int().min(1).max(500).default(100), offset: z.coerce.number().int().min(0).default(0) })
+        .parse(req.query);
+      return dailyLeaderboard(db, date, q.limit, q.offset);
+    });
 
-  app.post<{ Params: { date: string } }>("/admin/daily/:date/settle", async (req) => {
-    requireAdmin(req);
-    return settleDaily(db, dateParam(req.params.date), now());
+    // --- Admin / jobs ---------------------------------------------------------
+    app.post<{ Params: { date: string } }>("/admin/seeds/:date", async (req) => {
+      requireAdmin(req);
+      return ensureDailySeed(db, dateParam(req.params.date), prices, now());
+    });
+
+    app.post<{ Params: { date: string } }>("/admin/daily/:date/settle", async (req) => {
+      requireAdmin(req);
+      return settleDaily(db, dateParam(req.params.date), now());
+    });
   });
 
   return app;

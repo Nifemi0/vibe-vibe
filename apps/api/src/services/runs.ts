@@ -1,6 +1,20 @@
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { NEUTRAL_MODIFIERS, RULES_VERSION, replayRun, type Action, type RunConfig, type RunSummary } from "@degen/engine";
+import {
+  applyAction,
+  createRun,
+  EngineError,
+  MAX_ACTIONS,
+  needsEntropy,
+  NEUTRAL_MODIFIERS,
+  RULES_VERSION,
+  replayRun,
+  type Action,
+  type RunConfig,
+  type RunState,
+  type RunSummary,
+} from "@degen/engine";
 import { withTx, type Db, type Queryable } from "../db/pool.js";
 import { badRequest, conflict, forbidden, HttpError, notFound } from "../errors.js";
 import type { PriceSource } from "../market/priceSource.js";
@@ -12,20 +26,21 @@ import { awardRunVibe } from "./vibe.js";
 export const ACTS_AVAILABLE = 1;
 export const MAX_ASCENSION = 15;
 
-const int = z.number().int();
+const int = z.number().int().min(-1).max(1_000_000);
+const entropy = z.string().regex(/^[0-9a-f]{32}$/).optional();
 export const actionSchema: z.ZodType<Action> = z.discriminatedUnion("type", [
   z.object({ type: z.literal("pick_bonus"), index: int }),
-  z.object({ type: z.literal("choose_node"), nodeId: z.string().max(32) }),
+  z.object({ type: z.literal("choose_node"), nodeId: z.string().max(32), entropy }),
   z.object({ type: z.literal("play_card"), uid: int, target: int.optional(), positionId: int.optional() }),
   z.object({ type: z.literal("shift_leverage"), dir: z.enum(["up", "down"]) }),
-  z.object({ type: z.literal("end_turn") }),
+  z.object({ type: z.literal("end_turn"), entropy }),
   z.object({ type: z.literal("pick_card_reward"), index: int.nullable() }),
   z.object({ type: z.literal("rest_heal") }),
   z.object({ type: z.literal("rest_upgrade"), uid: int }),
   z.object({ type: z.literal("shop_buy_card"), slot: int }),
   z.object({ type: z.literal("shop_buy_relic") }),
   z.object({ type: z.literal("shop_remove_card"), uid: int }),
-  z.object({ type: z.literal("event_choice"), index: int }),
+  z.object({ type: z.literal("event_choice"), index: int, entropy }),
   z.object({ type: z.literal("leave") }),
 ]) as z.ZodType<Action>;
 
@@ -40,9 +55,16 @@ export const startRunSchema = z.object({
 export type StartRunInput = z.infer<typeof startRunSchema>;
 
 export const submitRunSchema = z.object({
-  actions: z.array(actionSchema).max(20_000),
+  actions: z.array(actionSchema).max(MAX_ACTIONS),
   /** The client's final-state checksum. If given, it must match the server's replay. */
   checksum: z.string().max(64).optional(),
+});
+
+export const commitSchema = z.object({
+  /** How many actions the client believes are already committed (must match the server). */
+  from: z.number().int().min(0),
+  /** New actions. Only the last may need entropy, and it is sent without it. */
+  actions: z.array(actionSchema).min(1).max(1000),
 });
 
 export interface RunRecord {
@@ -51,7 +73,9 @@ export interface RunRecord {
   dailyDate: string | null;
   config: RunConfig;
   rulesVersion: string;
-  status: "active" | "verified" | "rejected";
+  status: "active" | "verified" | "rejected" | "abandoned";
+  /** Ranked runs use sealed server entropy and can earn VIBE; others are practice. */
+  ranked: boolean;
   createdAt: string;
   submittedAt: string | null;
   score: number | null;
@@ -68,6 +92,7 @@ function toRecord(r: Record<string, any>): RunRecord {
     config: r.config,
     rulesVersion: r.rules_version,
     status: r.status,
+    ranked: (r.config as RunConfig).entropy === "server",
     createdAt: r.created_at.toISOString(),
     submittedAt: r.submitted_at ? r.submitted_at.toISOString() : null,
     score: r.score,
@@ -83,29 +108,53 @@ export async function getRun(db: Queryable, id: string): Promise<(RunRecord & { 
   return r.rows[0] ? { ...toRecord(r.rows[0]), playerId: r.rows[0].player_id } : null;
 }
 
-/** Start a run. Daily runs: one ranked attempt per player per day; a reload resumes it. */
+/**
+ * The entropy for action `index` of a ranked run. Only the server knows `secret`, and
+ * it hands out a value only once the action it belongs to is committed.
+ */
+export function entropyFor(secret: string, runId: string, index: number): string {
+  return createHmac("sha256", Buffer.from(secret, "hex")).update(`${runId}:${index}`).digest("hex").slice(0, 32);
+}
+
+export interface StartedRun {
+  run: RunRecord;
+  resumed: boolean;
+  /** Actions already committed (a resumed ranked run). The client replays them to catch up. */
+  actions: Action[];
+}
+
+/**
+ * Start a run. Daily runs: one ranked attempt per player per day; a reload resumes it
+ * from the last committed turn (it does not start over).
+ * Free Runs on a server-picked seed are ranked; a custom seed or a past day's seed is practice.
+ */
 export async function startRun(
   db: Db,
   playerId: number,
   input: StartRunInput,
   prices: PriceSource,
   now = new Date(),
-): Promise<{ run: RunRecord; resumed: boolean }> {
+): Promise<StartedRun> {
+  const secret = randomBytes(32).toString("hex");
   if (input.mode === "daily") {
     if (input.seed || input.date || input.ascension) throw badRequest("bad_daily", "Daily runs use today's seed at Ascension 0");
     const date = utcDate(now);
     const daily = await ensureDailySeed(db, date, prices, now);
-    const config: RunConfig = { seed: daily.seed, mode: "daily", trader: "bull", ascension: 0, modifiers: daily.modifiers, acts: ACTS_AVAILABLE };
+    const config: RunConfig = {
+      seed: daily.seed, mode: "daily", trader: "bull", ascension: 0, modifiers: daily.modifiers, acts: ACTS_AVAILABLE, entropy: "server",
+    };
     const ins = await db.query(
-      `INSERT INTO runs (player_id, mode, daily_date, config, rules_version) VALUES ($1, 'daily', $2, $3, $4)
+      `INSERT INTO runs (player_id, mode, daily_date, config, rules_version, secret) VALUES ($1, 'daily', $2, $3, $4, $5)
        ON CONFLICT (player_id, daily_date) WHERE mode = 'daily' DO NOTHING RETURNING *`,
-      [playerId, date, JSON.stringify(config), RULES_VERSION],
+      [playerId, date, JSON.stringify(config), RULES_VERSION, secret],
     );
-    if (ins.rows[0]) return { run: toRecord(ins.rows[0]), resumed: false };
+    if (ins.rows[0]) return { run: toRecord(ins.rows[0]), resumed: false, actions: [] };
     const existing = await db.query("SELECT * FROM runs WHERE player_id = $1 AND mode = 'daily' AND daily_date = $2", [playerId, date]);
-    const rec = toRecord(existing.rows[0]);
+    const row = existing.rows[0];
+    const rec = toRecord(row);
     if (rec.status !== "active") throw conflict("daily_done", "You've already played today's Daily Run");
-    return { run: rec, resumed: true };
+    if (rec.rulesVersion !== RULES_VERSION) throw conflict("rules_changed", "The game was updated mid-run; today's Daily Run can't be resumed");
+    return { run: rec, resumed: true, actions: (row.actions as Action[] | null) ?? [] };
   }
 
   let seed = input.seed ?? randomBytes(8).toString("hex");
@@ -117,12 +166,20 @@ export async function startRun(
     seed = past.seed;
     modifiers = past.modifiers;
   }
-  const config: RunConfig = { seed, mode: "free", trader: "bull", ascension: input.ascension ?? 0, modifiers, acts: ACTS_AVAILABLE };
-  const ins = await db.query(
-    `INSERT INTO runs (player_id, mode, config, rules_version) VALUES ($1, 'free', $2, $3) RETURNING *`,
-    [playerId, JSON.stringify(config), RULES_VERSION],
-  );
-  return { run: toRecord(ins.rows[0]), resumed: false };
+  // A seed the player chose (or an old daily) can be solved offline, so it is practice only.
+  const ranked = !input.seed && !input.date;
+  const config: RunConfig = {
+    seed, mode: "free", trader: "bull", ascension: input.ascension ?? 0, modifiers, acts: ACTS_AVAILABLE, entropy: ranked ? "server" : "seed",
+  };
+  return withTx(db, async (c) => {
+    // One active Free Run at a time: starting another abandons the last.
+    await c.query("UPDATE runs SET status = 'abandoned' WHERE player_id = $1 AND mode = 'free' AND status = 'active'", [playerId]);
+    const ins = await c.query(
+      `INSERT INTO runs (player_id, mode, config, rules_version, secret) VALUES ($1, 'free', $2, $3, $4) RETURNING *`,
+      [playerId, JSON.stringify(config), RULES_VERSION, ranked ? secret : null],
+    );
+    return { run: toRecord(ins.rows[0]), resumed: false, actions: [] };
+  });
 }
 
 export interface SubmitResult {
@@ -131,9 +188,112 @@ export interface SubmitResult {
   vibeAwarded: number;
 }
 
+type RunRow = Record<string, any>;
+
+/** Compare action logs as JSON (drops undefined fields, ignores key order). */
+function sameLog(a: unknown, b: unknown): boolean {
+  return isDeepStrictEqual(JSON.parse(JSON.stringify(a ?? null)), JSON.parse(JSON.stringify(b ?? null)));
+}
+
+async function lockActiveRun(c: Queryable, playerId: number, runId: string): Promise<RunRow> {
+  const found = await c.query("SELECT * FROM runs WHERE id = $1 FOR UPDATE", [runId]);
+  const row = found.rows[0];
+  if (!row) throw notFound("Run not found");
+  if (row.player_id !== playerId) throw forbidden("That run belongs to someone else");
+  if (row.status !== "active") throw conflict("already_submitted", "This run was already submitted");
+  if (row.rules_version !== RULES_VERSION) throw conflict("rules_changed", "The game rules changed since this run started");
+  if (row.mode === "daily") {
+    const seed = await c.query("SELECT settled_at FROM daily_seeds WHERE date = $1", [row.daily_date]);
+    if (seed.rows[0]?.settled_at) throw conflict("daily_closed", "That day's leaderboard is already closed");
+  }
+  return row;
+}
+
+const illegal = (index: number, msg: string) => new HttpError(422, "illegal_action", `Action ${index} is illegal: ${msg}`);
+
+/** Apply actions to `state` in place, starting at log position `from`. Engine errors become 422s. */
+function applyAll(state: RunState, actions: readonly Action[], from: number): void {
+  actions.forEach((a, i) => {
+    try {
+      applyAction(state, a);
+    } catch (err) {
+      if (err instanceof EngineError) throw illegal(from + i, err.message);
+      throw illegal(from + i, (err as Error).message);
+    }
+  });
+}
+
+function storedState(row: RunRow): RunState {
+  return (row.state as RunState | null) ?? createRun(row.config as RunConfig);
+}
+
+export interface CommitResult {
+  /** Actions now committed. */
+  committed: number;
+  /** Entropy for the last action, if it needed some. The client applies the action with it. */
+  entropy?: string;
+  /** Set when this commit ended the run: it is already verified. */
+  result?: SubmitResult;
+}
+
 /**
- * Verify a finished run by replaying its action log on the server. Only matching,
- * finished runs count for leaderboards and VIBE.
+ * Commit the next actions of a ranked run. When the last one needs entropy (a move to a
+ * new room, ending a turn, an event choice) the server binds it to the action and reveals
+ * it only now, so the client can't look ahead and take a move back.
+ * Illegal batches are refused without burning the run.
+ */
+export async function commitActions(
+  db: Db,
+  playerId: number,
+  runId: string,
+  body: z.infer<typeof commitSchema>,
+  now = new Date(),
+): Promise<CommitResult> {
+  return withTx(db, async (c) => {
+    const row = await lockActiveRun(c, playerId, runId);
+    const config = row.config as RunConfig;
+    if (config.entropy !== "server") throw badRequest("not_ranked", "Practice runs are submitted once, at the end");
+    const committed: Action[] = row.actions ?? [];
+    if (body.from !== committed.length) {
+      throw conflict("out_of_sync", `The server has ${committed.length} actions for this run`, { committed: committed.length });
+    }
+    if (committed.length + body.actions.length > MAX_ACTIONS) throw badRequest("too_many_actions", "This run is too long");
+
+    const fresh = body.actions.map((a) => ({ ...a }));
+    let entropy: string | undefined;
+    fresh.forEach((a, i) => {
+      if ("entropy" in a && a.entropy !== undefined) throw illegal(body.from + i, "entropy comes from the server");
+      if (needsEntropy(config, a)) {
+        if (i !== fresh.length - 1) throw illegal(body.from + i, "commit before each move that needs entropy");
+        entropy = entropyFor(row.secret, row.id, body.from + i);
+        (a as { entropy?: string }).entropy = entropy;
+      }
+    });
+
+    const state = storedState(row);
+    applyAll(state, fresh, body.from);
+    const all = [...committed, ...fresh];
+    await c.query("UPDATE runs SET actions = $2, action_count = $3, state = $4, last_action_at = $5 WHERE id = $1", [
+      runId, JSON.stringify(all), all.length, JSON.stringify(state), now,
+    ]);
+    const out: CommitResult = { committed: all.length, ...(entropy ? { entropy } : {}) };
+    if (state.phase === "gameover" || state.phase === "victory") {
+      const fin = await finalize(c, row, all, undefined, now);
+      if ("rejected" in fin) {
+        // Only possible if stored data was tampered with. Roll the commit back.
+        throw new HttpError(422, "replay_rejected", fin.rejected);
+      }
+      out.result = fin;
+    }
+    return out;
+  });
+}
+
+/**
+ * Finish a run. The client sends its whole log. For ranked runs the committed part must
+ * match what the server stored, and the rest can't contain moves that need entropy.
+ * Practice runs have nothing committed and are simply replayed.
+ * Only matching, finished runs count for leaderboards and VIBE.
  */
 export async function submitRun(
   db: Db,
@@ -142,45 +302,77 @@ export async function submitRun(
   body: z.infer<typeof submitRunSchema>,
   now = new Date(),
 ): Promise<SubmitResult> {
+  // Re-sending a log the server already finished (e.g. the run ended inside a commit) is fine.
+  const done = await db.query("SELECT * FROM runs WHERE id = $1", [runId]);
+  const prev = done.rows[0];
+  if (prev && prev.player_id === playerId && prev.status === "verified" && sameLog(prev.actions, body.actions)) {
+    const v = await db.query("SELECT COALESCE(SUM(amount), 0)::int AS n FROM vibe_ledger WHERE player_id = $1 AND ref = $2 AND reason = 'run'", [playerId, runId]);
+    return { run: toRecord(prev), summary: prev.result as RunSummary, vibeAwarded: v.rows[0].n as number };
+  }
+
   const out = await withTx(db, async (c): Promise<SubmitResult | { rejected: string }> => {
-    const found = await c.query("SELECT * FROM runs WHERE id = $1 FOR UPDATE", [runId]);
-    const row = found.rows[0];
-    if (!row) throw notFound("Run not found");
-    if (row.player_id !== playerId) throw forbidden("That run belongs to someone else");
-    if (row.status !== "active") throw conflict("already_submitted", "This run was already submitted");
-    if (row.rules_version !== RULES_VERSION) throw conflict("rules_changed", "The game rules changed since this run started");
-    if (row.mode === "daily") {
-      const seed = await c.query("SELECT settled_at FROM daily_seeds WHERE date = $1", [row.daily_date]);
-      if (seed.rows[0]?.settled_at) throw conflict("daily_closed", "That day's leaderboard is already closed");
-    }
-
-    const replay = replayRun(row.config as RunConfig, body.actions);
-    let rejected: string | null = null;
-    if (!replay.ok) rejected = `Action ${replay.actionIndex} is illegal: ${replay.error}`;
-    else if (replay.summary.status === "in_progress") throw badRequest("run_not_finished", "The run isn't over yet");
-    else if (body.checksum && body.checksum !== replay.summary.checksum) rejected = "Client and server results differ";
-
-    if (rejected !== null || !replay.ok) {
+    const row = await lockActiveRun(c, playerId, runId);
+    const config = row.config as RunConfig;
+    const committed: Action[] = row.actions ?? [];
+    const reject = async (reason: string) => {
       // A rejected run is final: it is stored (for review) and can't be resubmitted.
       await c.query(
         `UPDATE runs SET status = 'rejected', submitted_at = $2, actions = $3, action_count = $4, reject_reason = $5 WHERE id = $1`,
-        [runId, now, JSON.stringify(body.actions), body.actions.length, rejected],
+        [runId, now, JSON.stringify(body.actions), body.actions.length, reason],
       );
-      return { rejected: rejected ?? "Replay failed" };
-    }
+      return { rejected: reason };
+    };
 
-    const summary = replay.summary;
-    const upd = await c.query(
-      `UPDATE runs SET status = 'verified', submitted_at = $2, actions = $3, action_count = $4, outcome = $5,
-         score = $6, floors_cleared = $7, result = $8, checksum = $9
-       WHERE id = $1 RETURNING *`,
-      [runId, now, JSON.stringify(body.actions), body.actions.length, summary.status, summary.score, summary.floorsCleared, JSON.stringify(summary), summary.checksum],
-    );
-    const vibeAwarded = await awardRunVibe(c, playerId, runId, summary, now);
-    return { run: toRecord(upd.rows[0]), summary, vibeAwarded };
+    if (!sameLog(body.actions.slice(0, committed.length), committed)) return reject("The log doesn't match the committed turns");
+    const rest = body.actions.slice(committed.length);
+    const unsealed = rest.findIndex((a) => needsEntropy(config, a));
+    if (unsealed >= 0) return reject(`Action ${committed.length + unsealed} was never committed to the server`);
+
+    const state = storedState(row);
+    try {
+      applyAll(state, rest, committed.length);
+    } catch (err) {
+      if (err instanceof HttpError) return reject(err.message);
+      throw err;
+    }
+    if (state.phase !== "gameover" && state.phase !== "victory") throw badRequest("run_not_finished", "The run isn't over yet");
+    const result = await finalize(c, row, body.actions, body.checksum, now);
+    return "rejected" in result ? reject(result.rejected) : result;
   });
   if ("rejected" in out) throw new HttpError(422, "replay_rejected", out.rejected);
   return out;
+}
+
+/**
+ * Replay the whole log from scratch (checking every entropy value), store the verified
+ * result and award VIBE.
+ */
+async function finalize(
+  c: Queryable,
+  row: RunRow,
+  actions: Action[],
+  checksum: string | undefined,
+  now: Date,
+): Promise<SubmitResult | { rejected: string }> {
+  const config = row.config as RunConfig;
+  if (config.entropy === "server") {
+    const bad = actions.findIndex((a, i) => needsEntropy(config, a) && (a as { entropy?: string }).entropy !== entropyFor(row.secret, row.id, i));
+    if (bad >= 0) return { rejected: `Action ${bad} has entropy the server didn't issue` };
+  }
+  const replay = replayRun(config, actions);
+  if (!replay.ok) return { rejected: `Action ${replay.actionIndex} is illegal: ${replay.error}` };
+  if (replay.summary.status === "in_progress") return { rejected: "Replay didn't finish the run" };
+  const summary = replay.summary;
+  if (checksum && checksum !== summary.checksum) return { rejected: "Client and server results differ" };
+  const upd = await c.query(
+    `UPDATE runs SET status = 'verified', submitted_at = $2, actions = $3, action_count = $4, outcome = $5,
+       score = $6, floors_cleared = $7, result = $8, checksum = $9, state = NULL
+     WHERE id = $1 RETURNING *`,
+    [row.id, now, JSON.stringify(actions), actions.length, summary.status, summary.score, summary.floorsCleared, JSON.stringify(summary), summary.checksum],
+  );
+  // Practice runs (custom or past seeds) never earn VIBE.
+  const vibeAwarded = config.entropy === "server" ? await awardRunVibe(c, row.player_id, row.id, summary, now) : 0;
+  return { run: toRecord(upd.rows[0]), summary, vibeAwarded };
 }
 
 export async function dailyLeaderboard(db: Queryable, date: string, limit = 100, offset = 0) {

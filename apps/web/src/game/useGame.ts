@@ -1,9 +1,12 @@
-import { useCallback, useMemo, useReducer } from "react";
+import { useCallback, useMemo, useReducer, useRef } from "react";
 import {
+  applyAction,
   createRun,
   EngineError,
+  needsEntropy,
   NEUTRAL_MODIFIERS,
   step,
+  withEntropy,
   type Action,
   type CombatState,
   type RunConfig,
@@ -34,9 +37,25 @@ export interface GameState {
   nextFxId: number;
   /** The last fight, kept on the table after it ends so enemies can play their death beat. */
   lingerCombat: CombatState | null;
+  /** Waiting for the server to commit a move and reveal its entropy (ranked runs). */
+  syncing: boolean;
 }
 
-type Msg = { type: "act"; action: Action } | { type: "new"; config: RunConfig } | { type: "clearError" };
+type Msg =
+  | { type: "act"; action: Action }
+  | { type: "new"; config: RunConfig; log?: Action[] }
+  | { type: "clearError" }
+  | { type: "error"; message: string }
+  | { type: "syncing"; on: boolean };
+
+/**
+ * Commits a ranked run's moves to the server. Before every move that needs entropy
+ * (entering a room, ending a turn, an event choice) the client sends everything it
+ * hasn't committed yet plus that move, and gets the entropy back.
+ */
+export interface Sealer {
+  commit(from: number, actions: Action[]): Promise<{ committed: number; entropy?: string }>;
+}
 
 export function newSeed(): string {
   const bytes = new Uint8Array(6);
@@ -48,8 +67,11 @@ export function freeRunConfig(seed: string): RunConfig {
   return { seed, mode: "free", trader: "bull", ascension: 0, modifiers: { ...NEUTRAL_MODIFIERS }, acts: 1 };
 }
 
-function init(config: RunConfig): GameState {
-  return { run: createRun(config), log: [], error: null, fx: [], nextFxId: 1, lingerCombat: null };
+function init(config: RunConfig, log: Action[] = []): GameState {
+  // A resumed ranked run replays the moves the server already holds.
+  const run = createRun(config);
+  for (const a of log) applyAction(run, a);
+  return { run, log: [...log], error: null, fx: [], nextFxId: 1, lingerCombat: null, syncing: false };
 }
 
 function diff(prev: RunState, next: RunState): FxInput[] {
@@ -79,9 +101,13 @@ function diff(prev: RunState, next: RunState): FxInput[] {
 function reducer(state: GameState, msg: Msg): GameState {
   switch (msg.type) {
     case "new":
-      return init(msg.config);
+      return init(msg.config, msg.log);
     case "clearError":
       return { ...state, error: null };
+    case "error":
+      return { ...state, error: msg.message };
+    case "syncing":
+      return { ...state, syncing: msg.on };
     case "act": {
       let next: RunState;
       try {
@@ -108,16 +134,73 @@ function reducer(state: GameState, msg: Msg): GameState {
         fx: [...state.fx.filter((f) => now - f.at < 3000), ...fresh],
         nextFxId: id,
         lingerCombat: linger,
+        syncing: state.syncing,
       };
     }
   }
 }
 
+const PROBE_ENTROPY = "0".repeat(32);
+
 export function useGame(initialSeed?: string) {
   const [state, send] = useReducer(reducer, initialSeed ?? "", (s) => init(freeRunConfig(s || newSeed())));
-  const act = useCallback((action: Action) => send({ type: "act", action }), []);
-  /** Start a run. With no config, a free run on a fresh random seed. */
-  const newRun = useCallback((config?: RunConfig) => send({ type: "new", config: config ?? freeRunConfig(newSeed()) }), []);
+  /**
+   * The run as of every move dispatched so far, updated synchronously. React state can lag
+   * a render behind a fast double input, and a commit must never miss a move.
+   */
+  const shadow = useRef<{ run: RunState; log: Action[] }>({ run: state.run, log: state.log });
+  const sealer = useRef<Sealer | null>(null);
+  /** How many of `log` the server has committed. */
+  const committed = useRef(0);
+  const busy = useRef(false);
+
+  const act = useCallback((action: Action) => {
+    if (busy.current) return; // a commit is in flight; moves must stay in order
+    const { run, log } = shadow.current;
+    const s = sealer.current;
+    const sealed = !!s && needsEntropy(run.config, action);
+    // Check the move locally first so illegal moves get the engine's message, not a server error.
+    let next: RunState;
+    try {
+      next = step(run, sealed ? withEntropy(action, PROBE_ENTROPY) : action);
+    } catch (err) {
+      if (err instanceof EngineError) return send({ type: "error", message: err.message });
+      throw err;
+    }
+    if (!s || !sealed) {
+      shadow.current = { run: next, log: [...log, action] };
+      send({ type: "act", action });
+      return;
+    }
+    busy.current = true;
+    send({ type: "syncing", on: true });
+    s.commit(committed.current, [...log.slice(committed.current), action])
+      .then((r) => {
+        if (!r.entropy) throw new Error("The server didn't return entropy");
+        const sealedAction = withEntropy(action, r.entropy);
+        committed.current = r.committed;
+        shadow.current = { run: step(run, sealedAction), log: [...log, sealedAction] };
+        send({ type: "act", action: sealedAction });
+      })
+      .catch((e: unknown) => send({ type: "error", message: e instanceof Error ? e.message : "Couldn't reach the game server" }))
+      .finally(() => {
+        busy.current = false;
+        send({ type: "syncing", on: false });
+      });
+  }, []);
+
+  /**
+   * Start a run. With no config, a free run on a fresh random seed. A ranked run passes a
+   * `sealer`, and `log` when it resumes moves the server already committed.
+   */
+  const newRun = useCallback((config?: RunConfig, opts: { sealer?: Sealer; log?: Action[] } = {}) => {
+    sealer.current = opts.sealer ?? null;
+    committed.current = opts.log?.length ?? 0;
+    busy.current = false;
+    const fresh = init(config ?? freeRunConfig(newSeed()), opts.log);
+    shadow.current = { run: fresh.run, log: fresh.log };
+    send({ type: "new", config: fresh.run.config, log: opts.log });
+  }, []);
   const clearError = useCallback(() => send({ type: "clearError" }), []);
   return useMemo(() => ({ state, act, newRun, clearError }), [state, act, newRun, clearError]);
 }

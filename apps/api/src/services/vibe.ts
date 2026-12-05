@@ -4,11 +4,23 @@ import { conflict, notFound } from "../errors.js";
 
 /** Earning rules from the design doc (first-pass numbers, to be tuned). */
 export const VIBE_RULES = {
-  perActReached: 5,
+  /** A run must clear this many floors to earn anything (dying on floor 1 used to pay). */
+  minFloors: 5,
+  base: 5,
+  /** Per act boss beaten (was "per act reached", which paid every run at least 5). */
+  perActCleared: 5,
   winBonus: 20,
   /** Only the first N finished runs per player per UTC day earn run VIBE. */
   runsPerDay: 5,
-  daily: { first: 1000, top1pct: 200, top10pct: 50 },
+  daily: {
+    first: 1000,
+    top1pct: 200,
+    top10pct: 50,
+    /** Daily payouts need a real run: at least this many floors cleared. */
+    minFloors: 5,
+    /** The 1,000 VIBE first prize needs a real field; with fewer players #1 gets the top 1% prize. */
+    minPlayersForFirst: 10,
+  },
 } as const;
 
 export async function award(
@@ -43,7 +55,8 @@ export async function history(q: Queryable, playerId: number, limit = 50) {
 
 /** VIBE for finishing a run, before the daily cap. Prices never affect this. */
 export function runVibe(summary: RunSummary): number {
-  return summary.act * VIBE_RULES.perActReached + (summary.status === "victory" ? VIBE_RULES.winBonus : 0);
+  if (summary.floorsCleared < VIBE_RULES.minFloors) return 0;
+  return VIBE_RULES.base + summary.stats.bossesKilled * VIBE_RULES.perActCleared + (summary.status === "victory" ? VIBE_RULES.winBonus : 0);
 }
 
 /**
@@ -51,6 +64,8 @@ export function runVibe(summary: RunSummary): number {
  * transaction; takes a per-player lock so parallel submissions can't beat the cap.
  */
 export async function awardRunVibe(q: Queryable, playerId: number, runId: string, summary: RunSummary, now: Date): Promise<number> {
+  const amount = runVibe(summary);
+  if (amount === 0) return 0;
   await q.query("SELECT pg_advisory_xact_lock(1, $1::int)", [playerId % 2_147_483_647]);
   const day = now.toISOString().slice(0, 10);
   const counted = await q.query(
@@ -59,7 +74,6 @@ export async function awardRunVibe(q: Queryable, playerId: number, runId: string
     [playerId, day],
   );
   if ((counted.rows[0].n as number) >= VIBE_RULES.runsPerDay) return 0;
-  const amount = runVibe(summary);
   const ok = await award(q, playerId, amount, "run", runId, `run:${runId}`);
   return ok ? amount : 0;
 }
@@ -80,17 +94,22 @@ export async function settleDaily(db: Db, date: string, now = new Date()): Promi
     const alreadySettled = !!seed.rows[0].settled_at;
 
     const ranked = await c.query(
-      `SELECT player_id, row_number() OVER (ORDER BY score DESC, submitted_at ASC)::int AS rank
+      `SELECT player_id, floors_cleared, row_number() OVER (ORDER BY score DESC, submitted_at ASC)::int AS rank
        FROM runs WHERE mode = 'daily' AND daily_date = $1 AND status = 'verified'`,
       [date],
     );
     const n = ranked.rowCount ?? 0;
     const top1 = Math.ceil(n * 0.01);
     const top10 = Math.ceil(n * 0.1);
+    const rules = VIBE_RULES.daily;
     const awards: Settlement["awards"] = [];
-    for (const row of ranked.rows as { player_id: number; rank: number }[]) {
+    for (const row of ranked.rows as { player_id: number; rank: number; floors_cleared: number }[]) {
+      if (row.floors_cleared < rules.minFloors) continue;
       const amount =
-        row.rank === 1 ? VIBE_RULES.daily.first : row.rank <= top1 ? VIBE_RULES.daily.top1pct : row.rank <= top10 ? VIBE_RULES.daily.top10pct : 0;
+        row.rank === 1 ? (n >= rules.minPlayersForFirst ? rules.first : rules.top1pct)
+        : row.rank <= top1 ? rules.top1pct
+        : row.rank <= top10 ? rules.top10pct
+        : 0;
       if (!amount) continue;
       await award(c, row.player_id, amount, "daily_rank", `${date}#${row.rank}`, `daily:${date}:${row.player_id}`);
       awards.push({ playerId: row.player_id, rank: row.rank, amount });

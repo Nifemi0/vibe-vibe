@@ -61,3 +61,25 @@ describe("SIWE sign-in", () => {
     expect((await ctx.app.inject({ method: "GET", url: "/me", headers: auth("abc.def.ghi") })).statusCode).toBe(401);
   });
 });
+
+describe("hardening", () => {
+  it("refuses to start outside dev/test without a real JWT secret", async () => {
+    const { loadConfig } = await import("../src/config.js");
+    expect(() => loadConfig({ NODE_ENV: "production" })).toThrow(/JWT_SECRET/);
+    expect(() => loadConfig({ NODE_ENV: "staging" })).toThrow(/JWT_SECRET/);
+    // Dev gets a random per-process secret, never a shared well-known one.
+    expect(loadConfig({ NODE_ENV: "development" }).JWT_SECRET).not.toBe(loadConfig({ NODE_ENV: "development" }).JWT_SECRET);
+  });
+
+  it("rate-limits nonce requests per IP", async () => {
+    const limited = await setup({ RATE_LIMIT_PER_MIN: "25" });
+    try {
+      const codes: number[] = [];
+      for (let i = 0; i < 7; i++) codes.push((await limited.app.inject({ method: "POST", url: "/auth/nonce" })).statusCode);
+      expect(codes.slice(0, 5).every((c) => c === 200)).toBe(true);
+      expect(codes.at(-1)).toBe(429);
+    } finally {
+      await teardown(limited);
+    }
+  });
+});

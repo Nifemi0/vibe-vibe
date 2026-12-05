@@ -53,8 +53,15 @@ export function findCard(run: RunState, uid: number): CardInstance {
 // Setup
 // ---------------------------------------------------------------------------
 
-export function startCombat(run: RunState, room: "fight" | "elite" | "boss", enemyIds: string[], nodeId: string): void {
-  const rng = seedRng(run.config.seed, `combat:${run.act}:${nodeId}`);
+export function startCombat(
+  run: RunState,
+  room: "fight" | "elite" | "boss",
+  enemyIds: string[],
+  nodeId: string,
+  entropy: string | null = null,
+): void {
+  // Enemy HP comes from the shared seed, so every daily player meets the same enemies.
+  let rng = seedRng(run.config.seed, `combat:${run.act}:${nodeId}`);
   const mods = run.config.modifiers;
   const enemies: EnemyState[] = enemyIds.map((defId, i) => {
     const def = getEnemy(defId);
@@ -74,6 +81,8 @@ export function startCombat(run: RunState, room: "fight" | "elite" | "boss", ene
     };
   });
 
+  // In a sealed run the shuffle and everything after it use server entropy.
+  if (entropy) rng = seedRng(entropy, `combat:${run.act}:${nodeId}`);
   const drawPile = shuffle(rng, run.deck.map((c) => c.uid));
   const c: CombatState = {
     room,
@@ -192,7 +201,7 @@ export function shiftLeverage(run: RunState, dir: "up" | "down"): void {
   c.leverageShiftedThisTurn = true;
 }
 
-export function endTurn(run: RunState): void {
+export function endTurn(run: RunState, entropy: string | null = null): void {
   const c = run.combat!;
   for (const uid of c.hand) {
     const penalty = getCard(findCard(run, uid).id).heldPenalty ?? 0;
@@ -207,6 +216,8 @@ export function endTurn(run: RunState): void {
     enemyAct(run, e);
     if (combatOutcome(run)) return;
   }
+  // Next turn's draws, reshuffles and intent rolls come from fresh entropy in sealed runs.
+  if (entropy) c.rng = seedRng(entropy, `turn:${c.turn + 1}`);
   startPlayerTurn(run);
 }
 
@@ -404,7 +415,7 @@ export function playCard(run: RunState, uid: number, targetUid: number | undefin
     }
   }
 
-  if (def.type === "play") {
+  if (effects.some((fx) => fx.op === "power")) {
     c.exhausted.push(uid); // powers leave the deck for the rest of the fight
   } else if (def.exhaust) {
     exhaustCard(run, uid);
@@ -482,7 +493,9 @@ function resolveEffects(run: RunState, def: ReturnType<typeof getCard>, effects:
       case "rollOver": {
         const p = takePosition(c, ctx.positionId);
         dealDamage(run, target, p.value);
-        if (p.value > 0) openPosition(run, "long", p.value, p.value, false);
+        // The new Long keeps the old position's growth rate. (Growing by its full value
+        // made repeated Roll Overs double every turn.)
+        if (p.value > 0) openPosition(run, "long", p.value, p.growthPerTurn, false);
         break;
       }
       case "draw":

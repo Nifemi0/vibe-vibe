@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createRun, deriveDailySeed, deriveModifiers, playBotRun, type Action, type RunConfig } from "@degen/engine";
-import { auth, setup, signIn, teardown, type TestCtx } from "./helpers.js";
-import { VIBE_RULES } from "../src/services/vibe.js";
+import { createRun, deriveDailySeed, deriveModifiers, hashHex, playBotRun, summarize, withEntropy, type Action, type RunConfig, type RunSummary } from "@degen/engine";
+import { auth, playRanked, setup, signIn, teardown, type TestCtx } from "./helpers.js";
+import { awardRunVibe, runVibe, VIBE_RULES } from "../src/services/vibe.js";
+import { withTx } from "../src/db/pool.js";
 
 let ctx: TestCtx;
 beforeAll(async () => {
@@ -48,75 +49,122 @@ describe("daily Market Seed", () => {
   });
 });
 
-describe("daily runs, replay verification and the leaderboard", () => {
-  it("verifies a real run, ranks it, awards VIBE, and allows only one ranked attempt", async () => {
+describe("ranked daily runs", () => {
+  it("commits turn by turn, verifies, ranks, awards VIBE, and allows only one attempt", async () => {
     const { token, address } = await signIn(ctx);
     const started = await startRun(token, { mode: "daily" });
     expect(started.statusCode).toBe(201);
     const run = started.json().run;
-    expect(run.config.mode).toBe("daily");
+    expect(run.config).toMatchObject({ mode: "daily", entropy: "server" });
+    expect(run.ranked).toBe(true);
+    expect(JSON.stringify(started.json())).not.toContain("secret");
 
-    // Reloading before submitting resumes the same run.
-    const resumed = await startRun(token, { mode: "daily" });
-    expect(resumed.statusCode).toBe(200);
-    expect(resumed.json().run.id).toBe(run.id);
-
-    const { actions, state } = botPlay(run.config, "player-1");
-    const res = await submit(token, run.id, actions);
-    expect(res.statusCode).toBe(200);
-    const body = res.json();
+    const play = await playRanked(ctx, token, run, "player-1");
+    expect(play.submit!.statusCode).toBe(200);
+    const body = play.submit!.json();
     expect(body.run.status).toBe("verified");
-    expect(body.summary.status).toBe(state.phase === "victory" ? "victory" : "gameover");
-    expect(body.vibeAwarded).toBe(body.summary.act * VIBE_RULES.perActReached + (body.summary.status === "victory" ? 20 : 0));
+    expect(body.summary.checksum).toBe(summarize(play.state).checksum);
+    expect(body.vibeAwarded).toBe(runVibe(body.summary));
 
     const lb = (await ctx.app.inject({ method: "GET", url: "/leaderboard/daily/today" })).json();
     expect(lb.entries[0]).toMatchObject({ rank: 1, address, score: body.summary.score });
 
     expect((await startRun(token, { mode: "daily" })).statusCode).toBe(409);
-    expect((await submit(token, run.id, actions)).statusCode).toBe(409);
+    // Re-sending the same finished log is harmless; anything else is refused.
+    expect((await submit(token, run.id, play.log)).statusCode).toBe(200);
+    expect((await submit(token, run.id, play.log.slice(0, -1))).statusCode).toBe(409);
 
-    // Verified runs are public replays.
+    // A daily replay stays private until the day is settled.
     const pub = await ctx.app.inject({ method: "GET", url: `/runs/${run.id}` });
     expect(pub.statusCode).toBe(200);
-    expect(pub.json().actions).toHaveLength(actions.length);
+    expect(pub.json().actions).toBeUndefined();
   });
 
-  it("rejects a tampered action log for good", async () => {
+  it("a reload resumes from the last committed turn instead of starting over", async () => {
     const { token } = await signIn(ctx);
     const run = (await startRun(token, { mode: "daily" })).json().run;
-    const { actions } = botPlay(run.config, "cheater");
-    const forged = [...actions];
-    forged.splice(5, 0, { type: "play_card", uid: 424242 });
-    const res = await submit(token, run.id, forged);
+    const part = await playRanked(ctx, token, run, "reloader", { stopAfter: 40 });
+    expect(part.committed).toBeGreaterThan(5);
+
+    const again = await startRun(token, { mode: "daily" });
+    expect(again.statusCode).toBe(200);
+    expect(again.json()).toMatchObject({ resumed: true, run: { id: run.id } });
+    expect(again.json().actions).toEqual(JSON.parse(JSON.stringify(part.log.slice(0, part.committed))));
+
+    // Trying to replay the committed turns differently is refused.
+    const fork = await ctx.app.inject({
+      method: "POST", url: `/runs/${run.id}/actions`, headers: auth(token),
+      payload: { from: 0, actions: [{ type: "pick_bonus", index: 0 }] },
+    });
+    expect(fork.statusCode).toBe(409);
+    expect(fork.json().error).toBe("out_of_sync");
+
+    const done = await playRanked(ctx, token, run, "reloader-2", { resume: again.json().actions });
+    expect(done.submit!.statusCode).toBe(200);
+  });
+
+  it("a log copied from another player on the same daily doesn't verify", async () => {
+    const a = await signIn(ctx);
+    const b = await signIn(ctx);
+    const runA = (await startRun(a.token, { mode: "daily" })).json().run;
+    const runB = (await startRun(b.token, { mode: "daily" })).json().run;
+    expect(runB.config.seed).toBe(runA.config.seed); // same dungeon...
+    const playA = await playRanked(ctx, a.token, runA, "leader");
+    expect(playA.submit!.statusCode).toBe(200);
+    const stolen = await submit(b.token, runB.id, playA.log); // ...but A's moves are bound to A's run
+    expect(stolen.statusCode).toBe(422);
+    expect(stolen.json().error).toBe("replay_rejected");
+  });
+
+  it("the client can't supply its own entropy or skip a commit", async () => {
+    const { token } = await signIn(ctx);
+    const run = (await startRun(token, { mode: "free" })).json().run;
+    const state = createRun(run.config);
+    const commit = (from: number, actions: Action[]) =>
+      ctx.app.inject({ method: "POST", url: `/runs/${run.id}/actions`, headers: auth(token), payload: { from, actions } });
+
+    const node = Object.values(state.map.nodes).find((n) => n.floor === 1)!.id;
+    const forged = await commit(0, [{ type: "pick_bonus", index: 0 }, withEntropy({ type: "choose_node", nodeId: node }, hashHex("mine"))]);
+    expect(forged.statusCode).toBe(422);
+    const midBatch = await commit(0, [{ type: "pick_bonus", index: 0 }, { type: "choose_node", nodeId: node }, { type: "end_turn" }]);
+    expect(midBatch.statusCode).toBe(422);
+    // Refused batches don't burn the run.
+    const ok = await commit(0, [{ type: "pick_bonus", index: 0 }, { type: "choose_node", nodeId: node }]);
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toMatchObject({ committed: 2, entropy: expect.stringMatching(/^[0-9a-f]{32}$/) });
+
+    // Submitting a log with a move that was never committed is final.
+    const log: Action[] = [{ type: "pick_bonus", index: 0 }, withEntropy({ type: "choose_node", nodeId: node }, ok.json().entropy), { type: "end_turn", entropy: hashHex("guess") }];
+    const res = await submit(token, run.id, log);
     expect(res.statusCode).toBe(422);
-    expect(res.json().error).toBe("replay_rejected");
-    expect((await submit(token, run.id, actions)).statusCode).toBe(409);
-    const lb = (await ctx.app.inject({ method: "GET", url: "/leaderboard/daily/2026-12-05" })).json();
-    expect(lb.total).toBe(1);
+    expect((await commit(2, [{ type: "end_turn" }])).statusCode).toBe(409);
   });
 
   it("rejects a run whose client checksum disagrees with the server", async () => {
     const { token } = await signIn(ctx);
-    const run = (await startRun(token, { mode: "daily" })).json().run;
+    const run = (await startRun(token, { mode: "free", seed: "liar" })).json().run;
     const { actions } = botPlay(run.config, "liar");
     expect((await submit(token, run.id, actions, "0".repeat(32))).statusCode).toBe(422);
+    expect((await submit(token, run.id, actions)).statusCode).toBe(409);
   });
 
   it("refuses an unfinished run without burning it", async () => {
     const { token } = await signIn(ctx);
-    const run = (await startRun(token, { mode: "daily" })).json().run;
-    const { actions } = botPlay(run.config, "slow");
-    const partial = await submit(token, run.id, actions.slice(0, 3));
-    expect(partial.statusCode).toBe(400);
-    expect((await submit(token, run.id, actions)).statusCode).toBe(200);
+    const run = (await startRun(token, { mode: "free" })).json().run;
+    const part = await playRanked(ctx, token, run, "slow", { stopAfter: 30 });
+    const early = await submit(token, run.id, part.log.slice(0, part.committed));
+    expect(early.statusCode).toBe(400);
+    const done = await playRanked(ctx, token, run, "slow-2", { resume: part.log.slice(0, part.committed) });
+    expect(done.submit!.statusCode).toBe(200);
   });
 
-  it("only lets the owner submit", async () => {
+  it("only lets the owner commit or submit", async () => {
     const a = await signIn(ctx);
     const b = await signIn(ctx);
     const run = (await startRun(a.token, { mode: "free", seed: "owned" })).json().run;
     const { actions } = botPlay(run.config, "x");
     expect((await submit(b.token, run.id, actions)).statusCode).toBe(403);
+    expect((await ctx.app.inject({ method: "POST", url: `/runs/${run.id}/actions`, headers: auth(b.token), payload: { from: 0, actions: [{ type: "pick_bonus", index: 0 }] } })).statusCode).toBe(403);
     expect((await ctx.app.inject({ method: "GET", url: `/runs/${run.id}`, headers: auth(b.token) })).statusCode).toBe(404);
   });
 
@@ -128,51 +176,100 @@ describe("daily runs, replay verification and the leaderboard", () => {
   });
 });
 
-describe("free runs and VIBE", () => {
-  it("caps run VIBE at 5 runs per day", async () => {
-    const { token } = await signIn(ctx);
-    let earned = 0;
-    for (let i = 0; i < 6; i++) {
-      const run = (await startRun(token, { mode: "free", seed: `cap-${i}` })).json().run;
-      const { actions } = botPlay(run.config, `cap-${i}`);
-      const res = await submit(token, run.id, actions);
-      expect(res.statusCode).toBe(200);
-      if (i === 5) expect(res.json().vibeAwarded).toBe(0);
-      earned += res.json().vibeAwarded;
-    }
-    const me = (await ctx.app.inject({ method: "GET", url: "/me/vibe", headers: auth(token) })).json();
-    expect(me.balance).toBe(earned);
-    expect(me.history).toHaveLength(5);
-  });
-
-  it("replays a past day's seed as an unranked Free Run", async () => {
+describe("practice runs", () => {
+  it("custom seeds and past days are practice: replayed at the end, no VIBE", async () => {
     const { token } = await signIn(ctx);
     const res = await startRun(token, { mode: "free", date: "2026-12-04" });
     expect(res.statusCode).toBe(201);
     const past = (await ctx.app.inject({ method: "GET", url: "/seeds/2026-12-04" })).json();
-    expect(res.json().run.config).toMatchObject({ mode: "free", seed: past.seed, modifiers: past.modifiers });
+    expect(res.json().run).toMatchObject({ ranked: false, config: { mode: "free", seed: past.seed, modifiers: past.modifiers, entropy: "seed" } });
     expect((await startRun(token, { mode: "daily", seed: "nope" })).statusCode).toBe(400);
+
+    const practice = (await startRun(token, { mode: "free", seed: "my-solved-seed" })).json().run;
+    expect(practice.ranked).toBe(false);
+    const { actions } = botPlay(practice.config, "p");
+    const done = await submit(token, practice.id, actions);
+    expect(done.statusCode).toBe(200);
+    expect(done.json().vibeAwarded).toBe(0);
+    // Practice runs aren't committed turn by turn.
+    expect((await ctx.app.inject({ method: "POST", url: `/runs/${practice.id}/actions`, headers: auth(token), payload: { from: 0, actions: [actions[0]] } })).statusCode).toBe(409);
+  });
+
+  it("starting a new Free Run abandons the previous one", async () => {
+    const { token } = await signIn(ctx);
+    const first = (await startRun(token, { mode: "free" })).json().run;
+    await startRun(token, { mode: "free" });
+    const row = await ctx.db.query("SELECT status FROM runs WHERE id = $1", [first.id]);
+    expect(row.rows[0].status).toBe("abandoned");
+  });
+});
+
+describe("VIBE rules", () => {
+  const fake = (over: Partial<RunSummary> & { bosses?: number }): RunSummary =>
+    ({ status: "gameover", act: 1, floor: 1, floorsCleared: 0, capital: 0, score: 0, actions: 1, checksum: "x", breakdown: {} as never,
+       stats: { bossesKilled: over.bosses ?? 0 } as never, ...over }) as RunSummary;
+
+  it("pays nothing for a run that dies early, and pays for bosses and wins", () => {
+    expect(runVibe(fake({ floorsCleared: 1 }))).toBe(0);
+    expect(runVibe(fake({ floorsCleared: 6 }))).toBe(VIBE_RULES.base);
+    expect(runVibe(fake({ floorsCleared: 15, status: "victory", bosses: 1 }))).toBe(VIBE_RULES.base + VIBE_RULES.perActCleared + VIBE_RULES.winBonus);
+  });
+
+  it("caps run VIBE at 5 runs per day, even when submitted in parallel", async () => {
+    const { token } = await signIn(ctx);
+    const me = (await ctx.app.inject({ method: "GET", url: "/me", headers: auth(token) })).json();
+    const runIds: string[] = [];
+    for (let i = 0; i < 7; i++) {
+      const r = await ctx.db.query(
+        `INSERT INTO runs (player_id, mode, config, rules_version) VALUES ($1, 'free', '{}', 'x') RETURNING id`, [me.playerId]);
+      runIds.push(r.rows[0].id);
+    }
+    const awarded = await Promise.all(
+      runIds.map((id) => withTx(ctx.db, (c) => awardRunVibe(c, me.playerId, id, fake({ floorsCleared: 10 }), ctx.clock.now))),
+    );
+    expect(awarded.filter((n) => n > 0)).toHaveLength(VIBE_RULES.runsPerDay);
+    const vibe = (await ctx.app.inject({ method: "GET", url: "/me/vibe", headers: auth(token) })).json();
+    expect(vibe.balance).toBe(VIBE_RULES.runsPerDay * VIBE_RULES.base);
   });
 });
 
 describe("daily settlement", () => {
-  it("refuses to settle a day that isn't over, then pays #1 and is idempotent", async () => {
+  it("refuses to settle a day that isn't over, skips token runs, and is idempotent", async () => {
     const admin = auth("admin-secret");
     expect((await ctx.app.inject({ method: "POST", url: "/admin/daily/2026-12-05/settle", headers: admin })).statusCode).toBe(409);
 
-    const lb = (await ctx.app.inject({ method: "GET", url: "/leaderboard/daily/2026-12-05" })).json();
-    const winner = lb.entries[0].address;
-    ctx.clock.now = new Date("2026-12-06T00:05:00Z");
-    const first = await ctx.app.inject({ method: "POST", url: "/admin/daily/2026-12-05/settle", headers: admin });
+    // A field of 12 players on 2026-12-04 (seeded earlier), scores 1200 down to 100.
+    const players: number[] = [];
+    for (let i = 0; i < 12; i++) {
+      const p = await ctx.db.query(`INSERT INTO players (address) VALUES ($1) RETURNING id`, [`0x${(i + 1).toString(16).padStart(40, "a")}`]);
+      players.push(p.rows[0].id);
+      await ctx.db.query(
+        `INSERT INTO runs (player_id, mode, daily_date, config, rules_version, status, score, floors_cleared, submitted_at)
+         VALUES ($1, 'daily', '2026-12-04', '{}', 'x', 'verified', $2, $3, $4)`,
+        [p.rows[0].id, 1200 - i * 100, i === 1 ? 2 : 10, new Date("2026-12-04T10:00:00Z")],
+      );
+    }
+    const first = await ctx.app.inject({ method: "POST", url: "/admin/daily/2026-12-04/settle", headers: admin });
     expect(first.statusCode).toBe(200);
-    expect(first.json().awards[0]).toMatchObject({ rank: 1, amount: VIBE_RULES.daily.first });
-    const second = (await ctx.app.inject({ method: "POST", url: "/admin/daily/2026-12-05/settle", headers: admin })).json();
+    const awards = first.json().awards;
+    // #1 of 12 gets the first prize; #2 only cleared 2 floors so gets nothing.
+    expect(awards[0]).toMatchObject({ playerId: players[0], rank: 1, amount: VIBE_RULES.daily.first });
+    expect(awards.find((a: { playerId: number }) => a.playerId === players[1])).toBeUndefined();
+    const second = (await ctx.app.inject({ method: "POST", url: "/admin/daily/2026-12-04/settle", headers: admin })).json();
     expect(second.alreadySettled).toBe(true);
+    const sum = await ctx.db.query("SELECT sum(amount)::int AS n FROM vibe_ledger WHERE player_id = $1", [players[0]]);
+    expect(sum.rows[0].n).toBe(VIBE_RULES.daily.first);
+  });
 
-    const bal = await ctx.db.query(
-      "SELECT sum(amount)::int AS n FROM vibe_ledger l JOIN players p ON p.id = l.player_id WHERE p.address = $1 AND reason = 'daily_rank'",
-      [winner],
-    );
-    expect(bal.rows[0].n).toBe(VIBE_RULES.daily.first);
+  it("a small field doesn't pay the first prize", async () => {
+    const admin = auth("admin-secret");
+    ctx.clock.now = new Date("2026-12-06T00:05:00Z");
+    const lb = (await ctx.app.inject({ method: "GET", url: "/leaderboard/daily/2026-12-05" })).json();
+    expect(lb.total).toBeLessThan(VIBE_RULES.daily.minPlayersForFirst);
+    const res = (await ctx.app.inject({ method: "POST", url: "/admin/daily/2026-12-05/settle", headers: admin })).json();
+    for (const a of res.awards) expect(a.amount).toBeLessThan(VIBE_RULES.daily.first);
+    // Now settled, the day's replays are public.
+    const id = lb.entries[0].runId;
+    expect((await ctx.app.inject({ method: "GET", url: `/runs/${id}` })).json().actions.length).toBeGreaterThan(0);
   });
 });

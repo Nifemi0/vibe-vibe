@@ -26,8 +26,11 @@ npm test                                  # engine + API tests (API tests need d
 
 1. The client calls `POST /runs` and gets a run id plus a `RunConfig` (seed, trader, modifiers).
 2. The client runs the game with `@degen/engine`: `createRun(config)`, then `step(state, action)` for every input, recording each action.
-3. At the end it sends the action list (and optionally `summarize(state).checksum`) to `POST /runs/:id/submit`.
-4. The server replays the whole run with the same engine. Only finished runs that replay cleanly (and match the checksum, if sent) are verified, ranked and paid VIBE. An illegal action anywhere rejects the run for good.
+3. **Ranked runs are sealed.** Shuffles, draws, enemy volatility and event gambles don't come from the seed: before every move that needs fresh randomness (entering a room, ending a turn, an event choice) the client sends its uncommitted actions plus that move to `POST /runs/:id/actions`, and only then does the server reveal that move's entropy (an HMAC of a per-run secret). So nobody can simulate ahead, take a move back, or reload to retry; a reload resumes from the last committed turn. The map, encounters, card rewards and shops still come from the seed, so every daily player walks the same dungeon.
+4. At the end it sends the whole action list (and optionally `summarize(state).checksum`) to `POST /runs/:id/submit`. The committed part must match what the server stored, and the rest can't contain moves that needed entropy.
+5. The server replays the whole run with the same engine, checking every entropy value. Only finished runs that replay cleanly (and match the checksum, if sent) are verified, ranked and paid VIBE. An illegal action anywhere rejects the run for good. A run that ends inside a commit (death at end of turn) is verified right there; re-submitting the same log just returns the result.
+
+Free Runs on a custom seed or a past day's seed are **practice**: anyone can solve those offline, so they're replayed once at the end and never pay VIBE.
 
 Because rules changes break old replays, every run stores `RULES_VERSION`; bump it in `packages/engine/src/index.ts` whenever a rules change would change the outcome of the same actions.
 
@@ -59,7 +62,8 @@ Content lives in `packages/engine/src/content/` as data (cards, enemies, relics,
 | GET | `/me`, `/me/vibe` | Bearer | Address, VIBE balance and history |
 | GET | `/seeds/:date\|today` | | Market Seed: seed, nonce, price snapshot, modifiers (all public, so anyone can recompute them) |
 | POST | `/runs` | Bearer | `{ mode: "daily" }` (one ranked attempt per day; reload resumes) or `{ mode: "free", seed?, date?, ascension? }` |
-| GET | `/runs/:id` | owner, or public once verified | Verified runs include their action log (replays) |
+| GET | `/runs/:id` | owner, or public once verified | Verified runs include their action log (daily runs only once the day is settled) |
+| POST | `/runs/:id/actions` | Bearer | Ranked runs: `{ from, actions }` → `{ committed, entropy? }` (entropy for the last action) |
 | POST | `/runs/:id/submit` | Bearer | `{ actions, checksum? }` → verified summary and VIBE awarded |
 | GET | `/leaderboard/daily/:date\|today` | | `?limit&offset` |
 | POST | `/admin/seeds/:date` | `ADMIN_TOKEN` | Build a day's seed |
@@ -73,4 +77,4 @@ Scheduled jobs: `npm run seed:daily -w @degen/api` at 00:00 UTC and `npm run set
 
 ### VIBE (off-chain points)
 
-`vibe_ledger` is append-only with an idempotency key per award; the balance is the sum. Runs pay 5 per act reached + 20 for a win, for the first 5 runs per player per UTC day. Daily settlement pays #1: 1,000, top 1%: 200, top 10%: 50. On-chain claims (EIP-712 vouchers) come later.
+`vibe_ledger` is append-only with an idempotency key per award; the balance is the sum. Ranked runs that clear at least 5 floors pay 5, plus 5 per act boss beaten, plus 20 for a win, for the first 5 paying runs per player per UTC day (practice runs pay nothing). Daily settlement pays #1: 1,000 (only with 10+ players; otherwise the top 1% prize), top 1%: 200, top 10%: 50, and only to runs that cleared at least 5 floors. On-chain claims (EIP-712 vouchers) come later.

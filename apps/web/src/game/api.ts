@@ -44,11 +44,18 @@ export interface ServerRun {
   id: string;
   mode: "daily" | "free";
   config: RunConfig;
-  status: "active" | "verified" | "rejected";
+  status: "active" | "verified" | "rejected" | "abandoned";
+  /** Ranked runs commit each turn to the server and can earn VIBE. */
+  ranked: boolean;
 }
 
 export function startServerRun(token: string, input: { mode: "daily" } | { mode: "free"; ascension: number }) {
-  return call<{ run: ServerRun; resumed: boolean }>("POST", "/runs", token, input);
+  return call<{ run: ServerRun; resumed: boolean; actions: Action[] }>("POST", "/runs", token, input);
+}
+
+/** Commit the next moves of a ranked run; returns entropy for the last one if it needed some. */
+export function commitServerActions(token: string, id: string, from: number, actions: Action[]) {
+  return call<{ committed: number; entropy?: string }>("POST", `/runs/${id}/actions`, token, { from, actions });
 }
 
 export interface SubmitResult {
