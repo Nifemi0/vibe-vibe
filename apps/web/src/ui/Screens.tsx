@@ -70,7 +70,7 @@ function MapView({ run, onChoose }: { run: RunState; onChoose: (id: string) => v
   );
 }
 
-export function PhaseScreen({ game }: { game: Game }) {
+export function PhaseScreen({ game, onLobby }: { game: Game; onLobby: () => void }) {
   const { state, act, newRun } = game;
   const run = state.run;
 
@@ -206,12 +206,14 @@ export function PhaseScreen({ game }: { game: Game }) {
             <div>Cards played {s.stats.cardsPlayed}</div>
             <div className="seed">Seed {run.config.seed} · {state.log.length} actions · checksum {s.checksum.slice(0, 10)}</div>
           </div>
-          <button type="button" className="btn" onClick={() => newRun()}>
-            New run
-          </button>
-          <button type="button" className="btn" onClick={() => newRun(run.config.seed)}>
-            Retry seed
-          </button>
+          <div className="btn-row">
+            <button type="button" className="btn primary" onClick={() => newRun(run.config)}>
+              Retry this seed
+            </button>
+            <button type="button" className="btn" onClick={onLobby}>
+              Back to lobby
+            </button>
+          </div>
         </Panel>
       );
     }

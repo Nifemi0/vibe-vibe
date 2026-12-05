@@ -6,152 +6,20 @@ import type { CombatState, EnemyState } from "@degen/engine";
 import { enemyName, intentLabel } from "@/game/describe";
 import type { Fx } from "@/game/useGame";
 
-/**
- * Greybox stand-ins built from primitives. Each enemy gets a readable silhouette so the
- * fight is legible before real low-poly models land. Swap `Silhouette` for GLTF models later.
- */
-const GREY = "#8d8a85";
+import { Voxels } from "./voxel";
+import { MODEL_SCALE, modelFor, VOX, type Model } from "./models";
 
-function Silhouette({ defId }: { defId: string }) {
-  const mat = <meshStandardMaterial name="skin" color={GREY} roughness={0.85} flatShading />;
-  const dark = <meshStandardMaterial color="#3d3a36" roughness={0.9} flatShading />;
-  switch (defId) {
-    case "bear_cub":
-    case "great_bear":
-      return (
-        <group>
-          <mesh position={[0, 0.55, 0]} castShadow>
-            <boxGeometry args={[0.75, 0.85, 0.5]} />
-            {mat}
-          </mesh>
-          <mesh position={[0, 1.18, 0.02]} castShadow>
-            <icosahedronGeometry args={[0.3, 0]} />
-            {mat}
-          </mesh>
-          {[-1, 1].map((s) => (
-            <mesh key={s} position={[s * 0.2, 1.45, 0]} castShadow>
-              <icosahedronGeometry args={[0.09, 0]} />
-              {dark}
-            </mesh>
-          ))}
-          <mesh position={[0, 1.12, 0.28]}>
-            <boxGeometry args={[0.16, 0.1, 0.1]} />
-            {dark}
-          </mesh>
-          {[-1, 1].map((s) => (
-            <mesh key={`a${s}`} position={[s * 0.48, 0.65, 0.12]} rotation={[0.6, 0, s * 0.3]} castShadow>
-              <boxGeometry args={[0.18, 0.6, 0.18]} />
-              {mat}
-            </mesh>
-          ))}
-        </group>
-      );
-    case "paper_hands":
-      return (
-        <group>
-          <mesh position={[0, 0.7, 0]} castShadow>
-            <cylinderGeometry args={[0.16, 0.22, 1.1, 6]} />
-            {mat}
-          </mesh>
-          <mesh position={[0, 1.42, 0]} castShadow>
-            <boxGeometry args={[0.28, 0.3, 0.26]} />
-            {mat}
-          </mesh>
-          {[-1, 1].map((s) => (
-            <mesh key={s} position={[s * 0.36, 1.0, 0.15]} rotation={[0, 0, s * 0.5]}>
-              <planeGeometry args={[0.28, 0.36]} />
-              <meshStandardMaterial color="#e9e4d8" side={THREE.DoubleSide} roughness={1} />
-            </mesh>
-          ))}
-        </group>
-      );
-    case "panic_seller":
-      return (
-        <group rotation={[0.25, 0, 0]}>
-          <mesh position={[0, 0.65, 0]} castShadow>
-            <capsuleGeometry args={[0.3, 0.6, 3, 6]} />
-            {mat}
-          </mesh>
-          <mesh position={[0, 1.3, 0.12]} castShadow>
-            <icosahedronGeometry args={[0.22, 0]} />
-            {mat}
-          </mesh>
-          {[-1, 1].map((s) => (
-            <mesh key={s} position={[s * 0.25, 1.45, 0.12]} rotation={[0, 0, s * 0.8]}>
-              <boxGeometry args={[0.08, 0.35, 0.08]} />
-              {mat}
-            </mesh>
-          ))}
-        </group>
-      );
-    case "fud_spreader":
-      return (
-        <group>
-          <mesh position={[0, 0.6, 0]} castShadow>
-            <coneGeometry args={[0.38, 1.2, 6]} />
-            {mat}
-          </mesh>
-          <mesh position={[0, 1.3, 0]} castShadow>
-            <icosahedronGeometry args={[0.2, 0]} />
-            {mat}
-          </mesh>
-          <mesh position={[0.2, 1.3, 0.3]} rotation={[Math.PI / 2, 0, 0]} castShadow>
-            <coneGeometry args={[0.14, 0.4, 8, 1, true]} />
-            {dark}
-          </mesh>
-        </group>
-      );
-    case "leverage_shark":
-      return (
-        <group>
-          <mesh position={[0, 0.9, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
-            <capsuleGeometry args={[0.32, 0.9, 3, 8]} />
-            {mat}
-          </mesh>
-          <mesh position={[0, 1.35, 0]} castShadow>
-            <coneGeometry args={[0.18, 0.45, 4]} />
-            {dark}
-          </mesh>
-          <mesh position={[0.62, 0.8, 0.22]}>
-            <boxGeometry args={[0.25, 0.06, 0.06]} />
-            <meshStandardMaterial color="#f5f5f5" />
-          </mesh>
-          <mesh position={[0, 0.25, 0]}>
-            <cylinderGeometry args={[0.05, 0.05, 0.5, 6]} />
-            {dark}
-          </mesh>
-        </group>
-      );
-    case "bull_trap":
-      return (
-        <group>
-          <mesh position={[0, 0.6, 0]} castShadow>
-            <boxGeometry args={[0.95, 0.9, 0.7]} />
-            {mat}
-          </mesh>
-          <mesh position={[0, 1.25, 0.05]} castShadow>
-            <boxGeometry args={[0.5, 0.42, 0.46]} />
-            {mat}
-          </mesh>
-          {[-1, 1].map((s) => (
-            <mesh key={s} position={[s * 0.38, 1.45, 0.05]} rotation={[0, 0, s * -0.9]} castShadow>
-              <coneGeometry args={[0.06, 0.4, 6]} />
-              <meshStandardMaterial color="#d8d0bc" flatShading />
-            </mesh>
-          ))}
-        </group>
-      );
-    default:
-      return (
-        <mesh position={[0, 0.8, 0]} castShadow>
-          <capsuleGeometry args={[0.3, 1, 3, 8]} />
-          {mat}
-        </mesh>
-      );
-  }
+/** A voxel character: body plus a head on its own pivot so it can bob and flinch. */
+export function Figure({ model, headRef }: { model: Model; headRef?: React.RefObject<THREE.Group | null> }) {
+  return (
+    <group>
+      <Voxels boxes={model.body} unit={VOX} name="skin" />
+      <group ref={headRef} position={[0, model.neck * VOX, 0]}>
+        <Voxels boxes={model.head} unit={VOX} name="skin" />
+      </group>
+    </group>
+  );
 }
-
-const SCALE: Record<string, number> = { great_bear: 1.75, bull_trap: 1.2, leverage_shark: 1.15 };
 
 function EnemyFigure({
   e,
@@ -171,7 +39,9 @@ function EnemyFigure({
   const root = useRef<THREE.Group>(null);
   const skins = useRef<THREE.MeshStandardMaterial[] | null>(null);
   const [hover, setHover] = useState(false);
-  const scale = SCALE[e.defId] ?? 1;
+  const head = useRef<THREE.Group>(null);
+  const model = useMemo(() => modelFor(e.defId), [e.defId]);
+  const scale = MODEL_SCALE[e.defId] ?? 1;
   const seed = useMemo(() => e.uid * 1.7, [e.uid]);
 
   const lastHit = [...fx].reverse().find((f) => f.kind === "enemyHit" && f.uid === e.uid) as Extract<Fx, { kind: "enemyHit" }> | undefined;
@@ -194,6 +64,11 @@ function EnemyFigure({
     g.position.z = -1.4 - recoil;
     g.rotation.x = -recoil * 0.6 + (isDead && !fled ? 0.5 : 0);
     g.rotation.y = Math.sin(t * 0.7 + seed) * 0.12;
+    if (head.current) {
+      head.current.rotation.z = Math.sin(t * 1.1 + seed) * 0.06;
+      head.current.rotation.x = -recoil * 1.2 + (hover && pickable ? -0.15 : 0);
+      head.current.position.y = model.neck * VOX + Math.max(0, Math.sin(t * 2.2 + seed)) * 0.015;
+    }
     if (!skins.current) {
       const found: THREE.MeshStandardMaterial[] = [];
       g.traverse((o) => {
@@ -223,14 +98,14 @@ function EnemyFigure({
     },
   };
 
-  const headY = 1.75 * scale;
+  const headY = model.top * VOX * scale;
   const pct = Math.max(0, e.hp / e.maxHp);
   const sinceHitMs = lastHit ? performance.now() - lastHit.at : 1e9;
 
   return (
     <group ref={root} position={[x, 0, -1.4]}>
       <group scale={scale} {...handlers}>
-        <Silhouette defId={e.defId} />
+        <Figure model={model} headRef={head} />
       </group>
       {pickable && e.alive && (
         <mesh position={[0, 0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
@@ -239,7 +114,7 @@ function EnemyFigure({
         </mesh>
       )}
       {e.alive && (
-        <Html position={[0, headY + 0.1, 0]} center zIndexRange={[20, 10]} style={{ pointerEvents: "none" }}>
+        <Html position={[0, headY + 0.28, 0]} center zIndexRange={[20, 10]} style={{ pointerEvents: "none" }}>
           <div className={`plate ${pickable ? "plate-pick" : ""}`}>
             <div className="plate-intent">
               {intentLabel(combat, e).map((p, i) => (

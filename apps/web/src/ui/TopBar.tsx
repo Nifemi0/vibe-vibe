@@ -6,14 +6,14 @@ export function TopBar({
   theme,
   pixelated,
   onTogglePixel,
-  onNewRun,
+  onLobby,
   actions,
 }: {
   run: RunState;
   theme: ActTheme;
   pixelated: boolean;
   onTogglePixel: () => void;
-  onNewRun: () => void;
+  onLobby: () => void;
   actions: number;
 }) {
   return (
@@ -45,10 +45,10 @@ export function TopBar({
           seed {run.config.seed}
         </span>
         <button type="button" onClick={onTogglePixel}>
-          {pixelated ? "PS1 on" : "PS1 off"}
+          {pixelated ? "Retro on" : "Retro off"}
         </button>
-        <button type="button" onClick={onNewRun}>
-          New run
+        <button type="button" onClick={onLobby}>
+          Lobby
         </button>
       </div>
     </div>

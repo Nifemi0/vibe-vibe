@@ -3,6 +3,7 @@ import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import type { ActTheme } from "./themes";
 import { MONO } from "./labels";
+import { hash, tint, Voxels, type Box } from "./voxel";
 
 const SYMBOLS = ["HOOD", "TSLA", "NVDA", "AAPL", "AMZN", "COIN", "MSTR", "PLTR", "META", "AMD", "ETH", "BTC", "SOL", "VIBE"];
 
@@ -98,30 +99,55 @@ function TickerBoard({
 
   return (
     <group position={position} rotation={rotation}>
-      <mesh>
-        <boxGeometry args={[width + 0.15, height + 0.15, 0.1]} />
-        <meshStandardMaterial color="#111" roughness={0.6} metalness={0.4} />
+      <mesh castShadow>
+        <boxGeometry args={[width + 0.3, height + 0.3, 0.2]} />
+        <meshStandardMaterial color={theme.boardFrame} roughness={0.8} />
       </mesh>
-      <mesh position={[0, 0, 0.055]}>
+      {[-1, 1].map((sx) => (
+        <mesh key={sx} position={[sx * (width / 2 + 0.05), -height / 2 - 0.35, -0.02]}>
+          <boxGeometry args={[0.18, 0.5, 0.18]} />
+          <meshStandardMaterial color={theme.boardFrame} roughness={0.8} />
+        </mesh>
+      ))}
+      <mesh position={[0, 0, 0.105]}>
         <planeGeometry args={[width, height]} />
         <meshBasicMaterial map={texture} toneMapped={false} />
       </mesh>
-      <pointLight position={[0, 0, 0.8]} color={theme.boardUp} intensity={1.2} distance={5} decay={2} />
+      
     </group>
   );
 }
 
-/** Shadowy traders pacing behind the glass. */
+/** Voxel traders bustling across the floor behind the opponent. */
+const SHIRTS = ["#2a4aa8", "#e0402f", "#2fb36b", "#ffcf3a", "#9a5ad2", "#ff8c2a", "#20a0c0"];
+function trader(i: number): Box[] {
+  const shirt = SHIRTS[i % SHIRTS.length]!;
+  const skin = ["#f2c9a0", "#c98b5a", "#8a5a34", "#f7dcc0"][i % 4]!;
+  const hair = ["#2a1a10", "#e8c547", "#5a3a20", "#111"][(i * 3) % 4]!;
+  return [
+    [-3, 0, -2, 2.5, 7, 3, "#2a2f3a"],
+    [0.5, 0, -2, 2.5, 7, 3, "#2a2f3a"],
+    [-3.5, 7, -2.5, 7, 8, 5, shirt],
+    [-5, 8, -1.5, 1.5, 6, 3, shirt],
+    [3.5, 8, -1.5, 1.5, 6, 3, shirt],
+    [-3, 15, -2.5, 6, 6, 5, skin],
+    [-3, 20, -2.5, 6, 1.5, 5, hair],
+    [-2, 17.5, 2.5, 1, 1, 0.4, "#111"],
+    [1, 17.5, 2.5, 1, 1, 0.4, "#111"],
+    // paper ticket in hand
+    [3.8, 10, 1.5, 2.5, 3, 0.3, "#ffffff"],
+  ];
+}
 function Crowd() {
   const group = useRef<THREE.Group>(null);
   const people = useMemo(
     () =>
-      Array.from({ length: 9 }, (_, i) => ({
-        x: -6 + i * 1.5 + Math.random(),
-        z: -4.2 - Math.random() * 1.8,
-        speed: (0.4 + Math.random() * 0.9) * (Math.random() < 0.5 ? -1 : 1),
-        h: 1.55 + Math.random() * 0.35,
-        phase: Math.random() * 10,
+      Array.from({ length: 10 }, (_, i) => ({
+        x: -7 + i * 1.5 + hash(i, 1),
+        z: -4.2 - hash(i, 2) * 2,
+        speed: (0.5 + hash(i, 3) * 1.1) * (hash(i, 4) < 0.5 ? -1 : 1),
+        phase: hash(i, 5) * 10,
+        boxes: trader(i),
       })),
     [],
   );
@@ -132,26 +158,64 @@ function Crowd() {
       let x = p.x + t * p.speed;
       x = ((((x + 8) % 16) + 16) % 16) - 8;
       child.position.x = x;
-      child.position.y = Math.abs(Math.sin(t * 6 + p.phase)) * 0.05;
-      child.rotation.z = Math.sin(t * 3 + p.phase) * 0.08;
+      child.position.y = Math.abs(Math.sin(t * 7 + p.phase)) * 0.06;
+      child.rotation.y = p.speed > 0 ? Math.PI / 2 : -Math.PI / 2;
     });
   });
   return (
     <group ref={group}>
       {people.map((p, i) => (
-        <group key={i} position={[p.x, 0, p.z]}>
-          <mesh position={[0, p.h / 2, 0]}>
-            <capsuleGeometry args={[0.22, p.h - 0.6, 4, 8]} />
-            <meshBasicMaterial color="#000" />
-          </mesh>
-          <mesh position={[0, p.h + 0.05, 0]}>
-            <sphereGeometry args={[0.15, 8, 6]} />
-            <meshBasicMaterial color="#000" />
-          </mesh>
-        </group>
+        <Voxels key={i} boxes={p.boxes} unit={0.075} position={[p.x, 0, p.z]} />
       ))}
     </group>
   );
+}
+
+/** Puffy voxel clouds drifting past the skylights. */
+function Clouds() {
+  const group = useRef<THREE.Group>(null);
+  const clouds = useMemo(
+    () =>
+      Array.from({ length: 7 }, (_, i) => {
+        const boxes: Box[] = [];
+        const n = 3 + Math.floor(hash(i, 9) * 3);
+        for (let k = 0; k < n; k++) boxes.push([k * 4 - n * 2, hash(i, k) * 2, -2, 6, 3 + hash(k, i) * 2, 5, k % 2 ? "#ffffff" : "#f2f8ff"]);
+        return { boxes, x: -14 + i * 4.5, y: 6 + hash(i, 7) * 2.5, z: -10 - hash(i, 8) * 6, speed: 0.15 + hash(i, 6) * 0.2 };
+      }),
+    [],
+  );
+  useFrame((state) => {
+    const t = state.clock.elapsedTime;
+    group.current?.children.forEach((c, i) => {
+      const cl = clouds[i]!;
+      c.position.x = ((((cl.x + t * cl.speed + 18) % 36) + 36) % 36) - 18;
+    });
+  });
+  return (
+    <group ref={group}>
+      {clouds.map((c, i) => (
+        <Voxels key={i} boxes={c.boxes} unit={0.3} position={[c.x, c.y, c.z]} castShadow={false} receiveShadow={false} />
+      ))}
+    </group>
+  );
+}
+
+/** Potted voxel plants: office ficus with chunky leaves. */
+function Plant({ position }: { position: [number, number, number] }) {
+  const boxes = useMemo<Box[]>(
+    () => [
+      [-3, 0, -3, 6, 5, 6, "#d9643a"],
+      [-3.5, 5, -3.5, 7, 1, 7, "#b8502c"],
+      [-0.5, 6, -0.5, 1, 6, 1, "#6a4a2a"],
+      [-4, 10, -3, 8, 4, 6, "#3fbf5f"],
+      [-3, 14, -2, 6, 3, 5, "#55d474"],
+      [-5, 8, -1, 3, 3, 3, "#2fa34f"],
+      [2, 9, -2, 3, 3, 3, "#2fa34f"],
+      [-1.5, 17, -1, 3, 2, 3, "#6fe08a"],
+    ],
+    [],
+  );
+  return <Voxels boxes={boxes} unit={0.07} position={position} />;
 }
 
 /** Rain streaks sliding down a dark glass wall (Act 2). */
@@ -168,7 +232,7 @@ function Rain({ color }: { color: string }) {
     drops.forEach((d, i) => {
       d.y -= d.v * dt;
       if (d.y < -0.2) d.y = 6;
-      dummy.position.set(d.x, d.y, -5.9);
+      dummy.position.set(d.x, d.y, -5.4);
       dummy.updateMatrix();
       mesh.current!.setMatrixAt(i, dummy.matrix);
     });
@@ -246,41 +310,68 @@ function Sirens() {
   );
 }
 
+/** Checkerboard floor tiles as a single instanced mesh. */
+function TiledFloor({ theme }: { theme: ActTheme }) {
+  const boxes = useMemo<Box[]>(() => {
+    const out: Box[] = [];
+    for (let x = -12; x < 12; x++)
+      for (let z = -10; z < 6; z++) out.push([x, -0.2, z, 1, 0.2, 1, (x + z) % 2 === 0 ? theme.floorA : tint(theme.floorB, (hash(x, z) - 0.5) * 0.04)]);
+    return out;
+  }, [theme]);
+  return <Voxels boxes={boxes} unit={0.6} castShadow={false} />;
+}
+
 export function Room({ theme }: { theme: ActTheme }) {
-  const concrete = theme.id === 3;
+  const wall = theme.wall;
   return (
     <group>
-      {/* floor */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-        <planeGeometry args={[30, 30]} />
-        <meshStandardMaterial color={theme.floor} roughness={concrete ? 0.95 : 0.8} />
+      <TiledFloor theme={theme} />
+      {/* back wall with a band of colour and big windows onto the sky */}
+      <mesh position={[0, 1.2, -6.2]} receiveShadow>
+        <boxGeometry args={[16, 2.4, 0.3]} />
+        <meshStandardMaterial color={wall} roughness={0.9} />
       </mesh>
-      {/* back wall */}
-      <mesh position={[0, 3, -6]} receiveShadow>
-        <planeGeometry args={[30, 8]} />
-        <meshStandardMaterial color={theme.wall} roughness={0.9} metalness={theme.id === 2 ? 0.6 : 0} />
+      <mesh position={[0, 2.45, -6.05]}>
+        <boxGeometry args={[16, 0.25, 0.1]} />
+        <meshStandardMaterial color={theme.wallTrim} roughness={0.7} />
       </mesh>
-      {/* side walls */}
-      <mesh position={[-6, 3, 0]} rotation={[0, Math.PI / 2, 0]}>
-        <planeGeometry args={[30, 8]} />
-        <meshStandardMaterial color={theme.wall} roughness={0.9} />
-      </mesh>
-      <mesh position={[6, 3, 0]} rotation={[0, -Math.PI / 2, 0]}>
-        <planeGeometry args={[30, 8]} />
-        <meshStandardMaterial color={theme.wall} roughness={0.9} />
-      </mesh>
-      {/* ceiling beams (brutalist slabs in Act 3) */}
-      {[-3, -1, 1].map((z) => (
-        <mesh key={z} position={[0, 3.6, z]}>
-          <boxGeometry args={[12, concrete ? 0.6 : 0.2, concrete ? 0.9 : 0.3]} />
-          <meshStandardMaterial color={concrete ? "#46423d" : "#0d0906"} roughness={0.95} />
+      {[-7, -3.5, 0, 3.5, 7].map((x) => (
+        <mesh key={x} position={[x, 3.6, -6.2]} castShadow receiveShadow>
+          <boxGeometry args={[0.6, 2.6, 0.6]} />
+          <meshStandardMaterial color={wall} roughness={0.9} />
         </mesh>
       ))}
+      <mesh position={[0, 5.05, -6.2]}>
+        <boxGeometry args={[16, 0.4, 0.7]} />
+        <meshStandardMaterial color={tint(wall, -0.06)} roughness={0.9} />
+      </mesh>
+      {/* side walls */}
+      {[-1, 1].map((sx) => (
+        <group key={sx}>
+          <mesh position={[sx * 7.5, 1.6, -1]} receiveShadow>
+            <boxGeometry args={[0.3, 3.2, 12]} />
+            <meshStandardMaterial color={tint(wall, -0.04)} roughness={0.9} />
+          </mesh>
+          <mesh position={[sx * 7.3, 2.7, -1]}>
+            <boxGeometry args={[0.1, 0.25, 12]} />
+            <meshStandardMaterial color={theme.wallTrim} roughness={0.7} />
+          </mesh>
+        </group>
+      ))}
 
-      <TickerBoard theme={theme} width={7.5} height={1.4} rows={3} position={[0, 3.1, -5.85]} />
-      <TickerBoard theme={theme} width={2.4} height={1.6} rows={4} position={[-4.6, 2.2, -3.6]} rotation={[0, 0.7, 0]} speed={45} />
-      <TickerBoard theme={theme} width={2.4} height={1.6} rows={4} position={[4.6, 2.2, -3.6]} rotation={[0, -0.7, 0]} speed={45} />
+      <TickerBoard theme={theme} width={7} height={1.3} rows={3} position={[0, 3.55, -5.85]} />
+      <TickerBoard theme={theme} width={2.4} height={1.5} rows={4} position={[-4.4, 2.4, -3.6]} rotation={[0, 0.6, 0]} speed={45} />
+      <TickerBoard theme={theme} width={2.4} height={1.5} rows={4} position={[4.4, 2.4, -3.6]} rotation={[0, -0.6, 0]} speed={45} />
 
+      {theme.extras.plants && (
+        <>
+          <Plant position={[-3.2, 0, -2.4]} />
+          <Plant position={[3.2, 0, -2.4]} />
+          <Plant position={[-6.6, 0, -5.4]} />
+          <Plant position={[6.6, 0, -5.4]} />
+        </>
+      )}
+      {theme.extras.clouds && <Clouds />}
       {theme.extras.crowd && <Crowd />}
       {theme.extras.rain && <Rain color={theme.boardUp} />}
       {theme.extras.racks && <Racks color={theme.boardUp} />}

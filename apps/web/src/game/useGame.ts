@@ -36,7 +36,7 @@ export interface GameState {
   lingerCombat: CombatState | null;
 }
 
-type Msg = { type: "act"; action: Action } | { type: "new"; seed?: string } | { type: "clearError" };
+type Msg = { type: "act"; action: Action } | { type: "new"; config: RunConfig } | { type: "clearError" };
 
 export function newSeed(): string {
   const bytes = new Uint8Array(6);
@@ -48,8 +48,8 @@ export function freeRunConfig(seed: string): RunConfig {
   return { seed, mode: "free", trader: "bull", ascension: 0, modifiers: { ...NEUTRAL_MODIFIERS }, acts: 1 };
 }
 
-function init(seed: string): GameState {
-  return { run: createRun(freeRunConfig(seed)), log: [], error: null, fx: [], nextFxId: 1, lingerCombat: null };
+function init(config: RunConfig): GameState {
+  return { run: createRun(config), log: [], error: null, fx: [], nextFxId: 1, lingerCombat: null };
 }
 
 function diff(prev: RunState, next: RunState): FxInput[] {
@@ -79,7 +79,7 @@ function diff(prev: RunState, next: RunState): FxInput[] {
 function reducer(state: GameState, msg: Msg): GameState {
   switch (msg.type) {
     case "new":
-      return init(msg.seed ?? newSeed());
+      return init(msg.config);
     case "clearError":
       return { ...state, error: null };
     case "act": {
@@ -114,9 +114,10 @@ function reducer(state: GameState, msg: Msg): GameState {
 }
 
 export function useGame(initialSeed?: string) {
-  const [state, send] = useReducer(reducer, initialSeed ?? "", (s) => init(s || newSeed()));
+  const [state, send] = useReducer(reducer, initialSeed ?? "", (s) => init(freeRunConfig(s || newSeed())));
   const act = useCallback((action: Action) => send({ type: "act", action }), []);
-  const newRun = useCallback((seed?: string) => send({ type: "new", seed }), []);
+  /** Start a run. With no config, a free run on a fresh random seed. */
+  const newRun = useCallback((config?: RunConfig) => send({ type: "new", config: config ?? freeRunConfig(newSeed()) }), []);
   const clearError = useCallback(() => send({ type: "clearError" }), []);
   return useMemo(() => ({ state, act, newRun, clearError }), [state, act, newRun, clearError]);
 }

@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { botAction, findCard, seedRng } from "@degen/engine";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { botAction, findCard, seedRng, type RunConfig } from "@degen/engine";
 import { useGame } from "@/game/useGame";
 import { cardView } from "@/game/describe";
 import { Arena } from "@/scene/Arena";
@@ -9,6 +9,8 @@ import { themeFor } from "@/scene/themes";
 import { CombatHud } from "@/ui/CombatHud";
 import { PhaseScreen } from "@/ui/Screens";
 import { TopBar } from "@/ui/TopBar";
+import { Lobby } from "@/ui/Lobby";
+import { item, loadProfile, recordRun, saveProfile, type Profile } from "@/game/locker";
 
 interface Pending {
   uid: number;
@@ -27,7 +29,18 @@ export function Game() {
   const { state, act, clearError } = game;
   const { run } = state;
   const [pending, setPending] = useState<Pending | null>(null);
-  const [pixelated, setPixelated] = useState(() => localStorage.getItem("dd:pixelated") !== "0");
+  const [pixelated, setPixelated] = useState(() => localStorage.getItem("dd:pixelated") === "1");
+  const [profile, setProfileState] = useState<Profile>(loadProfile);
+  const setProfile = useCallback((p: Profile) => {
+    setProfileState(p);
+    saveProfile(p);
+  }, []);
+  // ?seed=… or ?debug skips the lobby and drops you straight into a run.
+  const [screen, setScreen] = useState<"lobby" | "run">(() => {
+    const q = new URLSearchParams(window.location.search);
+    return q.has("seed") || q.has("debug") ? "run" : "lobby";
+  });
+  const recorded = useRef<string | null>(null);
   const [actOverride] = useState(readActOverride);
   const theme = themeFor(run.act, actOverride);
   const combat = run.combat ?? state.lingerCombat;
@@ -43,6 +56,27 @@ export function Game() {
   }, [run, act]);
 
   useEffect(() => localStorage.setItem("dd:pixelated", pixelated ? "1" : "0"), [pixelated]);
+
+  // Fold each finished run into the local profile exactly once.
+  useEffect(() => {
+    if (run.phase !== "gameover" && run.phase !== "victory") return;
+    const key = `${run.config.seed}:${run.actionCount}:${state.log.length}`;
+    if (recorded.current === key) return;
+    recorded.current = key;
+    setProfileState((p) => {
+      const next = recordRun(p, run);
+      saveProfile(next);
+      return next;
+    });
+  }, [run, state.log.length]);
+
+  const startRun = useCallback(
+    (cfg: RunConfig) => {
+      game.newRun(cfg);
+      setScreen("run");
+    },
+    [game],
+  );
 
   // Drop a half-finished card selection whenever the board changes under it.
   useEffect(() => setPending(null), [run.actionCount, run.phase]);
@@ -113,7 +147,7 @@ export function Game() {
   // Keyboard: 1-9 pick cards, E ends turn, ↑/↓ crank leverage, Esc cancels.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (run.phase !== "combat" || !run.combat) return;
+      if (screen !== "run" || run.phase !== "combat" || !run.combat) return;
       if (e.key === "Escape") setPending(null);
       else if (e.key === "e" || e.key === "E") endTurn();
       else if (e.key === "ArrowUp") shiftLeverage("up");
@@ -125,7 +159,12 @@ export function Game() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [run, endTurn, shiftLeverage, selectCard]);
+  }, [run, screen, endTurn, shiftLeverage, selectCard]);
+
+  const cardStyle = useMemo(() => {
+    const c = item(profile.loadout.cards);
+    return { "--card-bg": c.color, "--card-ink": c.alt ?? "#1b1b1b" } as CSSProperties;
+  }, [profile.loadout.cards]);
 
   const prompt = useMemo(() => {
     if (!pending) return null;
@@ -135,38 +174,46 @@ export function Game() {
   }, [pending]);
 
   return (
-    <main className="game" onContextMenu={(e) => (pending ? (e.preventDefault(), setPending(null)) : undefined)}>
+    <main className="game" style={cardStyle} onContextMenu={(e) => (pending ? (e.preventDefault(), setPending(null)) : undefined)}>
       <Arena
         theme={theme}
         combat={combat}
         fx={state.fx}
         pixelated={pixelated}
+        lobby={screen === "lobby"}
+        loadout={profile.loadout}
         aimingEnemy={!!pending?.needEnemy && !pending.needPosition}
         aimingPosition={!!pending?.needPosition}
         onPickEnemy={pickEnemy}
         onPickPosition={pickPosition}
         onLeverage={shiftLeverage}
       />
-      <TopBar
-        run={run}
-        theme={theme}
-        pixelated={pixelated}
-        onTogglePixel={() => setPixelated((p) => !p)}
-        onNewRun={() => game.newRun()}
-        actions={state.log.length}
-      />
-      {run.phase === "combat" && run.combat && (
-        <CombatHud
-          run={run}
-          combat={run.combat}
-          selected={pending?.uid ?? null}
-          prompt={prompt}
-          onSelect={selectCard}
-          onEndTurn={endTurn}
-          onCancel={() => setPending(null)}
-        />
+      {screen === "lobby" ? (
+        <Lobby profile={profile} onProfile={setProfile} onPlay={startRun} pixelated={pixelated} onTogglePixel={() => setPixelated((p) => !p)} />
+      ) : (
+        <>
+          <TopBar
+            run={run}
+            theme={theme}
+            pixelated={pixelated}
+            onTogglePixel={() => setPixelated((p) => !p)}
+            onLobby={() => setScreen("lobby")}
+            actions={state.log.length}
+          />
+          {run.phase === "combat" && run.combat && (
+            <CombatHud
+              run={run}
+              combat={run.combat}
+              selected={pending?.uid ?? null}
+              prompt={prompt}
+              onSelect={selectCard}
+              onEndTurn={endTurn}
+              onCancel={() => setPending(null)}
+            />
+          )}
+          {run.phase !== "combat" && <PhaseScreen game={game} onLobby={() => setScreen("lobby")} />}
+        </>
       )}
-      {run.phase !== "combat" && <PhaseScreen game={game} />}
       {state.error && <div className="toast">{state.error}</div>}
     </main>
   );
