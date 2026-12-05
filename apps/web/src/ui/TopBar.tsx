@@ -1,5 +1,6 @@
 import { getRelic, type RunState } from "@degen/engine";
 import type { ActTheme } from "@/scene/themes";
+import { AudioToggles } from "./AudioToggles";
 
 export function TopBar({
   run,
@@ -44,7 +45,8 @@ export function TopBar({
         <span className="seed" title={`${actions} actions logged for replay`}>
           seed {run.config.seed}
         </span>
-        <button type="button" onClick={onTogglePixel}>
+        <AudioToggles />
+        <button type="button" className="retro" onClick={onTogglePixel}>
           {pixelated ? "Retro on" : "Retro off"}
         </button>
         <button type="button" onClick={onLobby}>

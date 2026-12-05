@@ -10,6 +10,9 @@ import { CombatHud } from "@/ui/CombatHud";
 import { PhaseScreen } from "@/ui/Screens";
 import { TopBar } from "@/ui/TopBar";
 import { Lobby } from "@/ui/Lobby";
+import { ScreenFx } from "@/ui/ScreenFx";
+import { audio, type Track } from "@/game/audio";
+import { device } from "@/game/device";
 import { item, loadProfile, recordRun, saveProfile, type Profile } from "@/game/locker";
 import { ApiError, apiEnabled, commitServerActions, startServerRun, submitServerRun } from "@/game/api";
 import { fetchMe, loadAuth, saveAuth, signIn, type Auth, type Me } from "@/game/wallet";
@@ -90,6 +93,7 @@ export function Game() {
     setMe(null);
   }, []);
   const [actOverride] = useState(readActOverride);
+  const [castView] = useState(() => new URLSearchParams(window.location.search).has("cast"));
   const theme = themeFor(run.act, actOverride);
   const combat = run.combat ?? state.lingerCombat;
 
@@ -172,8 +176,16 @@ export function Game() {
   // Drop a half-finished card selection whenever the board changes under it.
   useEffect(() => setPending(null), [run.actionCount, run.phase]);
 
+  // Music follows the screen: lobby loop, then each act's loop, with drums during fights.
+  useEffect(() => {
+    if (castView) return;
+    const track: Track = screen === "lobby" ? "lobby" : (`act${theme.id}` as Track);
+    audio.music(track, screen === "run" && run.phase === "combat");
+  }, [screen, theme.id, run.phase, castView]);
+
   useEffect(() => {
     if (!state.error) return;
+    audio.play("error");
     const t = setTimeout(clearError, 2200);
     return () => clearTimeout(t);
   }, [state.error, clearError]);
@@ -265,7 +277,9 @@ export function Game() {
   }, [pending]);
 
   return (
-    <main className="game" style={cardStyle} onContextMenu={(e) => (pending ? (e.preventDefault(), setPending(null)) : undefined)}>
+    <main className={`game ${device().touch ? "touch" : ""} ${device().quality === "low" ? "lowfx" : ""}`} style={cardStyle} onClickCapture={(e) => {
+        if ((e.target as HTMLElement).closest("button:not(.card)")) audio.play("click");
+      }} onContextMenu={(e) => (pending ? (e.preventDefault(), setPending(null)) : undefined)}>
       <Arena
         theme={theme}
         combat={combat}
@@ -279,7 +293,7 @@ export function Game() {
         onPickPosition={pickPosition}
         onLeverage={shiftLeverage}
       />
-      {screen === "lobby" ? (
+      {screen === "lobby" && castView ? null : screen === "lobby" ? (
         <Lobby
           profile={profile}
           onProfile={setProfile}
@@ -307,6 +321,7 @@ export function Game() {
               onSelect={selectCard}
               onEndTurn={endTurn}
               onCancel={() => setPending(null)}
+              onLeverage={shiftLeverage}
             />
           )}
           {run.phase !== "combat" && <PhaseScreen game={game} submission={submission} onRetry={() => {
@@ -317,6 +332,7 @@ export function Game() {
               }} onLobby={() => setScreen("lobby")} />}
         </>
       )}
+      {screen === "run" && <ScreenFx fx={state.fx} />}
       {state.error && <div className="toast">{state.error}</div>}
     </main>
   );

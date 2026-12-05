@@ -4,6 +4,7 @@ import { fetchDaily, fetchStandings, type Daily, type StandingRow } from "@/game
 import { COSMETICS, isUnlocked, SEASON, tierFor, type Profile, type Slot } from "@/game/locker";
 import { freeRunConfig, newSeed } from "@/game/useGame";
 import { hasWallet, shortAddress, type Auth, type Me } from "@/game/wallet";
+import { AudioToggles } from "./AudioToggles";
 
 export interface WalletProps {
   enabled: boolean;
@@ -346,6 +347,7 @@ export function Lobby({
           ))}
         </nav>
         <div className="lb-icons">
+          <AudioToggles />
           <button type="button" onClick={onTogglePixel} title="Retro low-res rendering">
             {pixelated ? "RETRO ON" : "RETRO OFF"}
           </button>
