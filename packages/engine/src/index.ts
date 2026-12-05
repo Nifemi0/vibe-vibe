@@ -7,10 +7,11 @@ export * from "./run.js";
 export * from "./score.js";
 export * from "./replay.js";
 export * from "./bot.js";
+export * from "./entropy.js";
 export { CARDS, getCard, cardStats, rewardPool } from "./content/cards.js";
 export { ENEMIES, ENCOUNTERS, getEnemy } from "./content/enemies.js";
 export { RELICS, TRADERS, DROPPABLE_RELICS, getRelic, getTrader } from "./content/relics.js";
 export { EVENTS, REGULAR_EVENTS } from "./content/events.js";
 
 /** Bump when rules change in a way that changes replays. Stored with every run. */
-export const RULES_VERSION = "0.1.0";
+export const RULES_VERSION = "0.2.0";

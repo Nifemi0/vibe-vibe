@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { botAction, findCard, seedRng, summarize, type RunConfig } from "@degen/engine";
+import { botAction, findCard, isSealed, seedRng, summarize, type Action, type RunConfig } from "@degen/engine";
 import { useGame } from "@/game/useGame";
 import { cardView } from "@/game/describe";
 import { Arena } from "@/scene/Arena";
@@ -11,7 +11,7 @@ import { PhaseScreen } from "@/ui/Screens";
 import { TopBar } from "@/ui/TopBar";
 import { Lobby } from "@/ui/Lobby";
 import { item, loadProfile, recordRun, saveProfile, type Profile } from "@/game/locker";
-import { ApiError, apiEnabled, startServerRun, submitServerRun } from "@/game/api";
+import { ApiError, apiEnabled, commitServerActions, startServerRun, submitServerRun } from "@/game/api";
 import { fetchMe, loadAuth, saveAuth, signIn, type Auth, type Me } from "@/game/wallet";
 
 export type Submission =
@@ -99,9 +99,11 @@ export function Game() {
     const rng = seedRng(run.config.seed, "ui-bot");
     (window as unknown as { __degen: unknown }).__degen = {
       phase: run.phase,
+      syncing: state.syncing,
+      actions: state.log.length,
       botStep: () => act(botAction(run, rng)),
     };
-  }, [run, act]);
+  }, [run, act, state.syncing, state.log.length]);
 
   useEffect(() => localStorage.setItem("dd:pixelated", pixelated ? "1" : "0"), [pixelated]);
 
@@ -146,9 +148,12 @@ export function Game() {
         setBusy(true);
         try {
           const input = cfg.mode === "daily" ? ({ mode: "daily" } as const) : ({ mode: "free", ascension: cfg.ascension } as const);
-          const { run: sr } = await startServerRun(auth.token, input);
+          const { run: sr, actions } = await startServerRun(auth.token, input);
           serverRun.current = { id: sr.id, token: auth.token };
-          game.newRun(sr.config);
+          const token = auth.token;
+          // Ranked runs commit each turn; a resumed run continues from the server's copy.
+          const sealer = sr.ranked ? { commit: (from: number, acts: Action[]) => commitServerActions(token, sr.id, from, acts) } : undefined;
+          game.newRun(sr.config, { sealer, log: actions });
           setScreen("run");
         } catch (e) {
           if (e instanceof ApiError && e.status === 401) signOut();
@@ -304,7 +309,12 @@ export function Game() {
               onCancel={() => setPending(null)}
             />
           )}
-          {run.phase !== "combat" && <PhaseScreen game={game} submission={submission} onRetry={() => { serverRun.current = null; setSubmission({ state: "none" }); game.newRun(run.config); }} onLobby={() => setScreen("lobby")} />}
+          {run.phase !== "combat" && <PhaseScreen game={game} submission={submission} onRetry={() => {
+                if (isSealed(run.config)) return setScreen("lobby"); // ranked runs are started by the server
+                serverRun.current = null;
+                setSubmission({ state: "none" });
+                game.newRun(run.config);
+              }} onLobby={() => setScreen("lobby")} />}
         </>
       )}
       {state.error && <div className="toast">{state.error}</div>}

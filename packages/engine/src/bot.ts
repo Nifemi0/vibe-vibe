@@ -1,6 +1,7 @@
 import { clone } from "./clone.js";
 import { cardStats, getCard } from "./content/cards.js";
 import { EngineError, findCard } from "./combat.js";
+import { needsEntropy, withEntropy } from "./entropy.js";
 import { applyAction, availableNodes, canUpgrade } from "./run.js";
 import { nextFloat, seedRng, type RngState } from "./rng.js";
 import type { Action, RunState } from "./types.js";
@@ -91,13 +92,25 @@ function isLegal(run: RunState, action: Action): boolean {
   }
 }
 
-/** Play a whole run with the bot. Returns the action log and final state. */
-export function playBotRun(start: RunState, botSeed: string, maxActions = 5000): { actions: Action[]; state: RunState } {
+/**
+ * Play a whole run with the bot. Returns the action log and final state.
+ * Sealed (server-entropy) runs need `entropyFor`, which stands in for the server.
+ */
+export function playBotRun(
+  start: RunState,
+  botSeed: string,
+  maxActions = 5000,
+  entropyFor?: (index: number, action: Action) => string,
+): { actions: Action[]; state: RunState } {
   const rng = seedRng(botSeed, "bot");
   const state = clone(start);
   const actions: Action[] = [];
   while (state.phase !== "gameover" && state.phase !== "victory" && actions.length < maxActions) {
-    const a = botAction(state, rng);
+    let a = botAction(state, rng);
+    if (needsEntropy(state.config, a)) {
+      if (!entropyFor) throw new EngineError("This run is sealed: pass entropyFor");
+      a = withEntropy(a, entropyFor(state.actionCount, a));
+    }
     applyAction(state, a);
     actions.push(a);
   }

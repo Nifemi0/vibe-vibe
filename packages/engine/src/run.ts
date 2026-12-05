@@ -13,6 +13,7 @@ import {
   shiftLeverage,
   startCombat,
 } from "./combat.js";
+import { takeEntropy } from "./entropy.js";
 import { generateMap, startNodes } from "./map.js";
 import { nextFloat, nextInt, pick, pickWeighted, seedRng, type RngState } from "./rng.js";
 import type { Action, CardInstance, RewardState, RunConfig, RunState, ShopState } from "./types.js";
@@ -82,6 +83,7 @@ export function step(state: RunState, action: Action): RunState {
 /** Apply one action in place. Throws EngineError if the action isn't allowed. */
 export function applyAction(run: RunState, action: Action): void {
   if (run.phase === "gameover" || run.phase === "victory") fail("The run is over");
+  const entropy = takeEntropy(run, action);
   switch (run.phase) {
     case "bonus":
       if (action.type !== "pick_bonus") fail(`Expected pick_bonus, got ${action.type}`);
@@ -89,12 +91,12 @@ export function applyAction(run: RunState, action: Action): void {
       break;
     case "map":
       if (action.type !== "choose_node") fail(`Expected choose_node, got ${action.type}`);
-      chooseNode(run, action.nodeId);
+      chooseNode(run, action.nodeId, entropy);
       break;
     case "combat":
       if (action.type === "play_card") playCard(run, action.uid, action.target, action.positionId);
       else if (action.type === "shift_leverage") shiftLeverage(run, action.dir);
-      else if (action.type === "end_turn") endTurn(run);
+      else if (action.type === "end_turn") endTurn(run, entropy);
       else fail(`${action.type} is not allowed in combat`);
       afterCombatAction(run);
       break;
@@ -113,7 +115,7 @@ export function applyAction(run: RunState, action: Action): void {
       break;
     case "event":
       if (action.type !== "event_choice") fail(`Expected event_choice, got ${action.type}`);
-      eventChoice(run, action.index);
+      eventChoice(run, action.index, entropy);
       break;
   }
   run.actionCount += 1;
@@ -145,7 +147,7 @@ export function availableNodes(run: RunState): string[] {
   return [...(run.map.nodes[run.currentNode]?.next ?? [])];
 }
 
-function chooseNode(run: RunState, nodeId: string): void {
+function chooseNode(run: RunState, nodeId: string, entropy: string | null): void {
   if (!availableNodes(run).includes(nodeId)) fail(`Can't move to ${nodeId}`);
   const node = run.map.nodes[nodeId]!;
   run.currentNode = nodeId;
@@ -170,7 +172,7 @@ function chooseNode(run: RunState, nodeId: string): void {
         })),
       );
       run.phase = "combat";
-      startCombat(run, node.type, enc.enemies, nodeId);
+      startCombat(run, node.type, enc.enemies, nodeId, entropy);
       break;
     }
     case "shop":
@@ -373,10 +375,13 @@ function shopAction(run: RunState, action: Action): void {
   }
 }
 
-function eventChoice(run: RunState, index: number): void {
+function eventChoice(run: RunState, index: number, entropy: string | null): void {
   const ev = EVENTS[run.event!.id]!;
   if (index < 0 || index >= ev.options.length) fail(`No option ${index}`);
-  const rng = seedRng(run.config.seed, `event-outcome:${run.act}:${run.currentNode}`);
+  // Sealed runs: gambles like "Ape in" are decided by entropy revealed after the choice.
+  const rng = entropy
+    ? seedRng(entropy, `event-outcome:${run.act}:${run.currentNode}`)
+    : seedRng(run.config.seed, `event-outcome:${run.act}:${run.currentNode}`);
   switch (ev.id) {
     case "hot_tip":
       if (index === 0) {
@@ -388,8 +393,9 @@ function eventChoice(run: RunState, index: number): void {
     case "margin_desk":
       if (index === 0) {
         const upgradable = run.deck.filter(canUpgrade);
-        run.capital = Math.max(1, run.capital - 8);
-        run.stats.damageTaken += 8;
+        const lost = Math.min(8, run.capital - 1);
+        run.capital -= lost;
+        run.stats.damageTaken += lost;
         if (upgradable.length) pick(rng, upgradable).upgraded = true;
       }
       break;
