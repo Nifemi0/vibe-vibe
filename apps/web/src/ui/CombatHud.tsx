@@ -1,6 +1,70 @@
+import { useLayoutEffect, useRef, useState } from "react";
 import { LEVERAGE_STEPS, type CombatState, type RunState } from "@degen/engine";
-import { handViews, incomingDamage } from "@/game/describe";
+import { handViews, incomingDamage, type CardView } from "@/game/describe";
+import { audio } from "@/game/audio";
 import { Card } from "./Card";
+
+/** A card that just left the hand, animating toward the table (played) or the discard pile. */
+interface Ghost {
+  key: string;
+  card: CardView;
+  rect: DOMRect;
+  kind: "fly" | "toss";
+  delay: number;
+}
+
+/**
+ * Cards deal in from the draw pile, fly up into the market when played, and get swept to the
+ * discard pile at the end of a turn. Positions are measured from the DOM so ghosts start exactly
+ * where the real card was.
+ */
+function useCardMotion(hand: CardView[], turn: number) {
+  const els = useRef(new Map<number, HTMLElement>());
+  const rects = useRef(new Map<number, DOMRect>());
+  const prev = useRef<{ hand: CardView[]; turn: number } | null>(null);
+  const seen = useRef(new Set<number>());
+  const [ghosts, setGhosts] = useState<Ghost[]>([]);
+  const dealOrder = useRef(new Map<number, number>());
+
+  useLayoutEffect(() => {
+    const p = prev.current;
+    const now = new Set(hand.map((c) => c.uid));
+    if (p) {
+      const gone = p.hand.filter((c) => !now.has(c.uid));
+      const kind: Ghost["kind"] = turn !== p.turn ? "toss" : "fly";
+      const fresh: Ghost[] = [];
+      gone.forEach((c, i) => {
+        const rect = rects.current.get(c.uid);
+        if (rect) fresh.push({ key: `${c.uid}:${Date.now()}`, card: c, rect, kind, delay: kind === "toss" ? i * 40 : 0 });
+      });
+      if (fresh.length) {
+        setGhosts((g) => [...g, ...fresh]);
+        const keys = new Set(fresh.map((f) => f.key));
+        setTimeout(() => setGhosts((g) => g.filter((x) => !keys.has(x.key))), 700);
+      }
+    }
+    // stagger newly drawn cards
+    let n = 0;
+    for (const c of hand)
+      if (!seen.current.has(c.uid)) {
+        seen.current.add(c.uid);
+        dealOrder.current.set(c.uid, n++);
+        setTimeout(() => audio.play("deal"), 120 + (n - 1) * 70);
+      }
+    prev.current = { hand, turn };
+  }, [hand, turn]);
+
+  // Remember where every card is, after layout, for the next change.
+  useLayoutEffect(() => {
+    rects.current = new Map([...els.current].map(([uid, el]) => [uid, el.getBoundingClientRect()]));
+  });
+
+  const ref = (uid: number) => (el: HTMLElement | null) => {
+    if (el) els.current.set(uid, el);
+    else els.current.delete(uid);
+  };
+  return { ghosts, ref, dealIndex: (uid: number) => dealOrder.current.get(uid) ?? 0 };
+}
 
 export function CombatHud({
   run,
@@ -10,6 +74,7 @@ export function CombatHud({
   onSelect,
   onEndTurn,
   onCancel,
+  onLeverage,
 }: {
   run: RunState;
   combat: CombatState;
@@ -18,8 +83,10 @@ export function CombatHud({
   onSelect: (uid: number) => void;
   onEndTurn: () => void;
   onCancel: () => void;
+  onLeverage: (dir: "up" | "down") => void;
 }) {
   const hand = handViews(run);
+  const motion = useCardMotion(hand, combat.turn);
   const incoming = combat.enemies.filter((e) => e.alive).reduce((s, e) => s + incomingDamage(combat, e), 0);
   const through = Math.max(0, incoming - combat.hedge);
   const lev = LEVERAGE_STEPS[combat.leverageIndex];
@@ -75,7 +142,7 @@ export function CombatHud({
         </div>
       )}
 
-      <div className="hand">
+      <div className="hand" style={{ ["--n" as string]: Math.max(1, n) }}>
         {hand.map((c, i) => {
           const mid = (n - 1) / 2;
           const rot = (i - mid) * 4;
@@ -83,15 +150,47 @@ export function CombatHud({
           return (
             <Card
               key={c.uid}
+              ref={motion.ref(c.uid)}
               card={c}
               hotkey={i < 9 ? i + 1 : undefined}
               disabled={c.unplayable || c.cost > combat.hype}
               selected={selected === c.uid}
               onClick={() => onSelect(c.uid)}
-              style={{ transform: `translateY(${lift}px) rotate(${rot}deg)` }}
+              className="card-deal"
+              style={{
+                ["--fan" as string]: `translateY(${lift}px) rotate(${rot}deg)`,
+                animationDelay: `${motion.dealIndex(c.uid) * 70}ms`,
+              }}
             />
           );
         })}
+      </div>
+      <div className="ghosts" aria-hidden>
+        {motion.ghosts.map((g) => (
+          <Card
+            key={g.key}
+            card={g.card}
+            className={`card-ghost card-${g.kind}`}
+            style={{
+              left: g.rect.left,
+              top: g.rect.top,
+              width: g.rect.width,
+              height: g.rect.height,
+              animationDelay: `${g.delay}ms`,
+              ["--dx" as string]: `${window.innerWidth / 2 - (g.rect.left + g.rect.width / 2)}px`,
+            }}
+          />
+        ))}
+      </div>
+
+      <div className="lever-pad">
+        <button type="button" disabled={combat.leverageShiftedThisTurn || combat.leverageIndex >= LEVERAGE_STEPS.length - 1} onClick={() => onLeverage("up")}>
+          ▲
+        </button>
+        <span>{lev}x</span>
+        <button type="button" disabled={combat.leverageShiftedThisTurn || combat.leverageIndex === 0} onClick={() => onLeverage("down")}>
+          ▼
+        </button>
       </div>
 
       <button type="button" className="end-turn" onClick={onEndTurn} title="End turn (E)">

@@ -1,27 +1,24 @@
-import type { CSSProperties } from "react";
+import { forwardRef, type CSSProperties } from "react";
 import { TYPE_COLORS, type CardView } from "@/game/describe";
 
-export function Card({
-  card,
-  disabled,
-  selected,
-  onClick,
-  footer,
-  style,
-  hotkey,
-}: {
-  card: CardView;
-  disabled?: boolean;
-  selected?: boolean;
-  onClick?: () => void;
-  footer?: React.ReactNode;
-  style?: CSSProperties;
-  hotkey?: number;
-}) {
+export const Card = forwardRef<
+  HTMLButtonElement,
+  {
+    card: CardView;
+    disabled?: boolean;
+    selected?: boolean;
+    onClick?: () => void;
+    footer?: React.ReactNode;
+    style?: CSSProperties;
+    hotkey?: number;
+    className?: string;
+  }
+>(function Card({ card, disabled, selected, onClick, footer, style, hotkey, className }, ref) {
   return (
     <button
+      ref={ref}
       type="button"
-      className={`card card-${card.type} ${disabled ? "card-off" : ""} ${selected ? "card-sel" : ""} rarity-${card.rarity}`}
+      className={`card card-${card.type} ${disabled ? "card-off" : ""} ${selected ? "card-sel" : ""} rarity-${card.rarity} ${className ?? ""}`}
       style={{ ...style, ["--type" as string]: TYPE_COLORS[card.type] }}
       onClick={onClick}
     >
@@ -33,4 +30,4 @@ export function Card({
       {hotkey !== undefined && <div className="card-key">{hotkey}</div>}
     </button>
   );
-}
+});

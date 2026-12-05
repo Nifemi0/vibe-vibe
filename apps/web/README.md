@@ -38,6 +38,8 @@ Uses webpack (`--webpack`) rather than Turbopack, because the engine's `.js` imp
 
 - `?seed=abc` skip the lobby and start a specific run.
 - `?act=2` / `?act=3` preview the Dark Pool / Liquidation Core look (only Act 1 has content in the engine yet).
+- `?cast=1` lines up the whole Act 1 cast in the lobby, posing, for art review.
+- `?quality=low|high` forces the render tier (phones and wallet in-app browsers default to low).
 - `?debug=1` exposes `window.__degen.botStep()` so automated play-tests can drive the engine's bot through the UI.
 
 ## Not done yet
@@ -45,3 +47,11 @@ Uses webpack (`--webpack`) rather than Turbopack, because the engine's `.js` imp
 - WalletConnect (QR / mobile wallets outside their in-app browser) needs a WalletConnect project id.
 - X sign-in, and syncing locker/profile to the server (they live in localStorage today).
 - Sound, card draw/play animations in 3D, deck viewer.
+
+## Look and feel (Phase 2)
+
+- Characters are sculpted voxel by voxel in code (`src/scene/sculpt.ts` kit, `src/scene/characters.ts` cast). Each is a six-part rig (body, head, arms, legs) meshed with only visible faces plus per-vertex AO, so a character is 6 draw calls and no model files.
+- Animations: idle, wind-up and lunge on enemy attacks, flinch on hits, run-away on flee, voxel shatter on death (`src/scene/Enemies.tsx`). Bursts come from one pooled particle mesh (`src/scene/particles.tsx`).
+- Audio is synthesized with Web Audio (`src/game/audio.ts`): SFX recipes plus a loop per act, with drums only in fights. Music and SFX toggles are saved per device.
+- Card motion (deal, play, discard) is CSS plus measured ghost cards (`src/ui/CombatHud.tsx`); screen flashes and banners live in `src/ui/ScreenFx.tsx`.
+- Phones and wallet browsers (`src/game/device.ts`): capped pixel ratio, adaptive resolution (drei PerformanceMonitor), smaller shadows, no MSAA, on-screen leverage buttons, portrait layouts, safe-area insets, audio paused in the background.

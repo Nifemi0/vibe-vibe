@@ -3,6 +3,7 @@ import {
   applyAction,
   createRun,
   EngineError,
+  findCard,
   needsEntropy,
   NEUTRAL_MODIFIERS,
   step,
@@ -12,6 +13,7 @@ import {
   type RunConfig,
   type RunState,
 } from "@degen/engine";
+import { cardView, incomingDamage } from "./describe";
 
 /**
  * Visual events derived by diffing engine state before and after an action.
@@ -24,7 +26,12 @@ export type Fx =
   | { id: number; at: number; kind: "enemyDown"; uid: number; fled: boolean }
   | { id: number; at: number; kind: "leverage"; index: number }
   | { id: number; at: number; kind: "positionOpened" }
-  | { id: number; at: number; kind: "positionClosed" };
+  | { id: number; at: number; kind: "positionClosed" }
+  | { id: number; at: number; kind: "enemyAttack"; uid: number }
+  | { id: number; at: number; kind: "cardPlayed"; cardType: string }
+  | { id: number; at: number; kind: "turnStart" }
+  | { id: number; at: number; kind: "combatStart" }
+  | { id: number; at: number; kind: "runEnd"; won: boolean };
 
 type FxInput = Fx extends infer T ? (T extends Fx ? Omit<T, "id" | "at"> : never) : never;
 
@@ -74,12 +81,26 @@ function init(config: RunConfig, log: Action[] = []): GameState {
   return { run, log: [...log], error: null, fx: [], nextFxId: 1, lingerCombat: null, syncing: false };
 }
 
-function diff(prev: RunState, next: RunState): FxInput[] {
+function diff(prev: RunState, next: RunState, action: Action): FxInput[] {
   const out: FxInput[] = [];
   const a = prev.combat;
   const b = next.combat;
+  if (action.type === "play_card") {
+    try {
+      out.push({ kind: "cardPlayed", cardType: cardView(findCard(prev, action.uid)).type });
+    } catch {
+      /* card vanished; nothing to animate */
+    }
+  }
+  if (a && action.type === "end_turn") {
+    // Everyone who showed an attack intent swings when the turn ends.
+    for (const e of a.enemies) if (e.alive && incomingDamage(a, e) > 0) out.push({ kind: "enemyAttack", uid: e.uid });
+  }
   if (next.capital < prev.capital) out.push({ kind: "playerHit", amount: prev.capital - next.capital });
+  if (!a && b) out.push({ kind: "combatStart" });
+  if (prev.phase !== next.phase && (next.phase === "gameover" || next.phase === "victory")) out.push({ kind: "runEnd", won: next.phase === "victory" });
   if (!a) return out;
+  if (b && b.turn !== a.turn) out.push({ kind: "turnStart" });
   if (b && b.hedge < a.hedge && next.capital === prev.capital && b.turn !== a.turn) {
     out.push({ kind: "hedgeHit", amount: a.hedge - b.hedge });
   }
@@ -118,7 +139,7 @@ function reducer(state: GameState, msg: Msg): GameState {
       }
       const now = performance.now();
       let id = state.nextFxId;
-      const fresh = diff(state.run, next).map((f) => ({ ...f, id: id++, at: now }) as Fx);
+      const fresh = diff(state.run, next, msg.action).map((f) => ({ ...f, id: id++, at: now }) as Fx);
 
       let linger = state.lingerCombat;
       if (state.run.combat && !next.combat) {
