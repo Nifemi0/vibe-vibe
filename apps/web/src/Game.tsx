@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { botAction, findCard, seedRng, type RunConfig } from "@degen/engine";
+import { botAction, findCard, seedRng, summarize, type RunConfig } from "@degen/engine";
 import { useGame } from "@/game/useGame";
 import { cardView } from "@/game/describe";
 import { Arena } from "@/scene/Arena";
@@ -11,6 +11,14 @@ import { PhaseScreen } from "@/ui/Screens";
 import { TopBar } from "@/ui/TopBar";
 import { Lobby } from "@/ui/Lobby";
 import { item, loadProfile, recordRun, saveProfile, type Profile } from "@/game/locker";
+import { ApiError, apiEnabled, startServerRun, submitServerRun } from "@/game/api";
+import { fetchMe, loadAuth, saveAuth, signIn, type Auth, type Me } from "@/game/wallet";
+
+export type Submission =
+  | { state: "none" }
+  | { state: "submitting" }
+  | { state: "verified"; score: number; vibe: number }
+  | { state: "rejected" | "error"; message: string };
 
 interface Pending {
   uid: number;
@@ -35,12 +43,52 @@ export function Game() {
     setProfileState(p);
     saveProfile(p);
   }, []);
-  // ?seed=… or ?debug skips the lobby and drops you straight into a run.
+  // ?seed=… skips the lobby and drops you straight into a run.
   const [screen, setScreen] = useState<"lobby" | "run">(() => {
     const q = new URLSearchParams(window.location.search);
-    return q.has("seed") || q.has("debug") ? "run" : "lobby";
+    return q.has("seed") ? "run" : "lobby";
   });
   const recorded = useRef<string | null>(null);
+
+  // --- Wallet sign-in and server-verified runs ---------------------------------
+  const [auth, setAuth] = useState<Auth | null>(() => (apiEnabled ? loadAuth() : null));
+  const [me, setMe] = useState<Me | null>(null);
+  const [lobbyError, setLobbyError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  /** The server-side run this local run is tied to, if it is ranked. */
+  const serverRun = useRef<{ id: string; token: string } | null>(null);
+  const [submission, setSubmission] = useState<Submission>({ state: "none" });
+
+  const refreshMe = useCallback(async (a: Auth | null) => {
+    if (!a) return setMe(null);
+    try {
+      const m = await fetchMe(a);
+      if (!m) setAuth(null);
+      setMe(m);
+    } catch {
+      /* server unreachable: keep the session, try again later */
+    }
+  }, []);
+  useEffect(() => {
+    void refreshMe(auth);
+  }, [auth, refreshMe]);
+
+  const connect = useCallback(async () => {
+    setLobbyError(null);
+    setBusy(true);
+    try {
+      setAuth(await signIn());
+    } catch (e) {
+      setLobbyError(e instanceof Error ? e.message : "Sign-in failed");
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+  const signOut = useCallback(() => {
+    saveAuth(null);
+    setAuth(null);
+    setMe(null);
+  }, []);
   const [actOverride] = useState(readActOverride);
   const theme = themeFor(run.act, actOverride);
   const combat = run.combat ?? state.lingerCombat;
@@ -70,12 +118,50 @@ export function Game() {
     });
   }, [run, state.log.length]);
 
+  // Submit a ranked run once it ends; the server replays the action log to verify it.
+  useEffect(() => {
+    if (run.phase !== "gameover" && run.phase !== "victory") return;
+    const sr = serverRun.current;
+    if (!sr) return;
+    serverRun.current = null;
+    setSubmission({ state: "submitting" });
+    submitServerRun(sr.token, sr.id, state.log, summarize(run).checksum)
+      .then((r) => {
+        setSubmission({ state: "verified", score: r.summary.score, vibe: r.vibeAwarded });
+        void refreshMe(auth);
+      })
+      .catch((e: unknown) => {
+        const msg = e instanceof Error ? e.message : "Submit failed";
+        setSubmission({ state: e instanceof ApiError && e.code === "replay_rejected" ? "rejected" : "error", message: msg });
+      });
+  }, [run, state.log, auth, refreshMe]);
+
+  /** Start a run. Signed in, it is registered with the server (which picks the seed) so it can be ranked. */
   const startRun = useCallback(
-    (cfg: RunConfig) => {
+    async (cfg: RunConfig) => {
+      setLobbyError(null);
+      serverRun.current = null;
+      setSubmission({ state: "none" });
+      if (auth && apiEnabled) {
+        setBusy(true);
+        try {
+          const input = cfg.mode === "daily" ? ({ mode: "daily" } as const) : ({ mode: "free", ascension: cfg.ascension } as const);
+          const { run: sr } = await startServerRun(auth.token, input);
+          serverRun.current = { id: sr.id, token: auth.token };
+          game.newRun(sr.config);
+          setScreen("run");
+        } catch (e) {
+          if (e instanceof ApiError && e.status === 401) signOut();
+          setLobbyError(e instanceof Error ? e.message : "Couldn't start the run");
+        } finally {
+          setBusy(false);
+        }
+        return;
+      }
       game.newRun(cfg);
       setScreen("run");
     },
-    [game],
+    [game, auth, signOut],
   );
 
   // Drop a half-finished card selection whenever the board changes under it.
@@ -189,7 +275,14 @@ export function Game() {
         onLeverage={shiftLeverage}
       />
       {screen === "lobby" ? (
-        <Lobby profile={profile} onProfile={setProfile} onPlay={startRun} pixelated={pixelated} onTogglePixel={() => setPixelated((p) => !p)} />
+        <Lobby
+          profile={profile}
+          onProfile={setProfile}
+          onPlay={(cfg) => void startRun(cfg)}
+          pixelated={pixelated}
+          onTogglePixel={() => setPixelated((p) => !p)}
+          wallet={{ enabled: apiEnabled, auth, me, busy, error: lobbyError, onConnect: () => void connect(), onSignOut: signOut }}
+        />
       ) : (
         <>
           <TopBar
@@ -211,7 +304,7 @@ export function Game() {
               onCancel={() => setPending(null)}
             />
           )}
-          {run.phase !== "combat" && <PhaseScreen game={game} onLobby={() => setScreen("lobby")} />}
+          {run.phase !== "combat" && <PhaseScreen game={game} submission={submission} onRetry={() => { serverRun.current = null; setSubmission({ state: "none" }); game.newRun(run.config); }} onLobby={() => setScreen("lobby")} />}
         </>
       )}
       {state.error && <div className="toast">{state.error}</div>}

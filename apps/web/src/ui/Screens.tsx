@@ -10,6 +10,7 @@ import {
 import type { Game } from "@/game/useGame";
 import { BONUS_LABELS, cardView, ROOM_ICONS, ROOM_NAMES } from "@/game/describe";
 import { Card } from "./Card";
+import type { Submission } from "@/Game";
 
 function Panel({ title, subtitle, children, wide }: { title: string; subtitle?: string; children: React.ReactNode; wide?: boolean }) {
   return (
@@ -70,8 +71,26 @@ function MapView({ run, onChoose }: { run: RunState; onChoose: (id: string) => v
   );
 }
 
-export function PhaseScreen({ game, onLobby }: { game: Game; onLobby: () => void }) {
-  const { state, act, newRun } = game;
+function SubmissionLine({ s }: { s: Submission }) {
+  switch (s.state) {
+    case "none":
+      return <div className="sub-line practice">Practice run, not ranked. Sign in with your wallet in the lobby to rank runs and earn VIBE.</div>;
+    case "submitting":
+      return <div className="sub-line">Verifying your run on the server…</div>;
+    case "verified":
+      return (
+        <div className="sub-line ok">
+          ✓ Verified · score {s.score.toLocaleString()}
+          {s.vibe > 0 ? ` · +${s.vibe} VIBE` : ""}
+        </div>
+      );
+    default:
+      return <div className="sub-line bad">✗ {s.state === "rejected" ? "Rejected" : "Not submitted"}: {s.message}</div>;
+  }
+}
+
+export function PhaseScreen({ game, submission, onRetry, onLobby }: { game: Game; submission: Submission; onRetry: () => void; onLobby: () => void }) {
+  const { state, act } = game;
   const run = state.run;
 
   switch (run.phase) {
@@ -204,11 +223,12 @@ export function PhaseScreen({ game, onLobby }: { game: Game; onLobby: () => void
             <div>Fights won {s.stats.fightsWon}</div>
             <div>Damage dealt {s.stats.damageDealt}</div>
             <div>Cards played {s.stats.cardsPlayed}</div>
+            <SubmissionLine s={submission} />
             <div className="seed">Seed {run.config.seed} · {state.log.length} actions · checksum {s.checksum.slice(0, 10)}</div>
           </div>
           <div className="btn-row">
-            <button type="button" className="btn primary" onClick={() => newRun(run.config)}>
-              Retry this seed
+            <button type="button" className="btn primary" onClick={onRetry}>
+              Retry this seed{submission.state !== "none" ? " (practice)" : ""}
             </button>
             <button type="button" className="btn" onClick={onLobby}>
               Back to lobby

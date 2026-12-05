@@ -3,6 +3,17 @@ import type { RunConfig } from "@degen/engine";
 import { fetchDaily, fetchStandings, type Daily, type StandingRow } from "@/game/api";
 import { COSMETICS, isUnlocked, SEASON, tierFor, type Profile, type Slot } from "@/game/locker";
 import { freeRunConfig, newSeed } from "@/game/useGame";
+import { hasWallet, shortAddress, type Auth, type Me } from "@/game/wallet";
+
+export interface WalletProps {
+  enabled: boolean;
+  auth: Auth | null;
+  me: Me | null;
+  busy: boolean;
+  error: string | null;
+  onConnect: () => void;
+  onSignOut: () => void;
+}
 
 type Tab = "play" | "events" | "locker" | "standings";
 
@@ -25,7 +36,7 @@ function TierBadge({ total }: { total: number }) {
   );
 }
 
-function ProfileCard({ profile, onRename }: { profile: Profile; onRename: (name: string) => void }) {
+function ProfileCard({ profile, onRename, wallet }: { profile: Profile; onRename: (name: string) => void; wallet: WalletProps }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(profile.name);
   return (
@@ -49,12 +60,36 @@ function ProfileCard({ profile, onRename }: { profile: Profile; onRename: (name:
               {profile.name} ✎
             </button>
           )}
-          <div className="sub">Guest trader · progress saved on this device</div>
+          <div className="sub">
+            {wallet.auth ? (
+              <>
+                <span className="addr">{shortAddress(wallet.auth.address)}</span> · <b>{wallet.me?.vibe ?? "…"} VIBE</b>
+              </>
+            ) : (
+              "Guest trader · progress saved on this device"
+            )}
+          </div>
         </div>
       </div>
-      <button type="button" className="btn-x" disabled title="X sign-in needs the project's X app keys; coming soon">
-        𝕏 Sign in with X <span className="soon">soon</span>
-      </button>
+      {wallet.auth ? (
+        <div className="signed">
+          <span className="dot" /> Signed in · runs are ranked and earn VIBE
+          <button type="button" className="link" onClick={wallet.onSignOut}>
+            Sign out
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="btn-wallet"
+          disabled={!wallet.enabled || wallet.busy}
+          onClick={wallet.onConnect}
+          title={wallet.enabled ? (hasWallet() ? "Sign a message to prove you own this wallet. No transaction, no gas." : "No wallet detected in this browser") : "The game server isn't connected yet"}
+        >
+          {wallet.busy ? "Check your wallet…" : wallet.enabled ? "◆ Sign in with wallet" : "◆ Wallet sign-in (server offline)"}
+        </button>
+      )}
+      {wallet.error && <div className="err">{wallet.error}</div>}
       <div className="lb-section">
         <div className="lb-h">
           Season {SEASON.id} · {SEASON.name}
@@ -80,7 +115,7 @@ function ProfileCard({ profile, onRename }: { profile: Profile; onRename: (name:
   );
 }
 
-function PlayCard({ daily, onPlay }: { daily: Daily | null; onPlay: (cfg: RunConfig) => void }) {
+function PlayCard({ daily, onPlay, ranked, busy }: { daily: Daily | null; onPlay: (cfg: RunConfig) => void; ranked: boolean; busy: boolean }) {
   const [mode, setMode] = useState<"daily" | "free">("daily");
   const [asc, setAsc] = useState(0);
   const start = () => {
@@ -102,6 +137,7 @@ function PlayCard({ daily, onPlay }: { daily: Daily | null; onPlay: (cfg: RunCon
         <div className="mode-tags">
           <span className="pill">SOLO</span>
           <span className="pill alt">ACT 1</span>
+          <span className={`pill ${ranked ? "live" : "muted"}`}>{ranked ? "RANKED" : "PRACTICE"}</span>
         </div>
       </div>
       <div className="seg">
@@ -120,7 +156,13 @@ function PlayCard({ daily, onPlay }: { daily: Daily | null; onPlay: (cfg: RunCon
           <div>
             <span className="k">Market</span> {m ? `${m.volatility}${m.sectorsUp.length ? ` · ${m.sectorsUp.join(", ")} up` : ""}${m.sectorsDown.length ? ` · ${m.sectorsDown.join(", ")} down` : ""}` : "…"}
           </div>
-          <div className="hint">{daily?.online ? "Everyone plays the same dungeon today." : "Offline practice seed. Connect the API for the real daily board."}</div>
+          <div className="hint">
+            {!daily?.online
+              ? "Offline practice seed. Connect the game server for the real daily board."
+              : ranked
+                ? "Everyone plays the same dungeon today. One ranked attempt per day."
+                : "Everyone plays the same dungeon today. Sign in to rank your run."}
+          </div>
         </div>
       ) : (
         <div className="mode-info">
@@ -137,7 +179,7 @@ function PlayCard({ daily, onPlay }: { daily: Daily | null; onPlay: (cfg: RunCon
           <div className="hint">Random seed. Higher ascension hits harder and heals less.</div>
         </div>
       )}
-      <button type="button" className="play-btn" onClick={start}>
+      <button type="button" className="play-btn" onClick={start} disabled={busy}>
         PLAY
         <span className="key">Enter ↵</span>
       </button>
@@ -270,12 +312,14 @@ export function Lobby({
   onPlay,
   pixelated,
   onTogglePixel,
+  wallet,
 }: {
   profile: Profile;
   onProfile: (p: Profile) => void;
   onPlay: (cfg: RunConfig) => void;
   pixelated: boolean;
   onTogglePixel: () => void;
+  wallet: WalletProps;
 }) {
   const [tab, setTab] = useState<Tab>("play");
   const [daily, setDaily] = useState<Daily | null>(null);
@@ -310,12 +354,12 @@ export function Lobby({
 
       {tab === "play" && (
         <>
-          <ProfileCard profile={profile} onRename={(name) => onProfile({ ...profile, name })} />
+          <ProfileCard profile={profile} wallet={wallet} onRename={(name) => onProfile({ ...profile, name })} />
           <div className="showcase-label">
             <div className="sc-name">The Bull</div>
             <div className="sc-sub">YOUR TRADER · 70 CAPITAL · LUCKY HORN</div>
           </div>
-          <PlayCard daily={daily} onPlay={onPlay} />
+          <PlayCard daily={daily} onPlay={onPlay} ranked={!!wallet.auth} busy={wallet.busy} />
         </>
       )}
       {tab === "events" && <Events profile={profile} daily={daily} />}

@@ -9,6 +9,10 @@ npm install            # from the repo root
 npm run dev:web        # http://localhost:3000
 ```
 
+To play ranked runs, run `apps/api` too and set `NEXT_PUBLIC_API_URL` (see `.env.example`). The API's
+`SIWE_DOMAIN` / `SIWE_URI` / `CORS_ORIGIN` must match where the web app is served (defaults: `localhost:3000`).
+Without the API the game still works fully offline as practice.
+
 Uses webpack (`--webpack`) rather than Turbopack, because the engine's `.js` import specifiers point at `.ts` files.
 
 ## How it fits together
@@ -17,7 +21,8 @@ Uses webpack (`--webpack`) rather than Turbopack, because the engine's `.js` imp
 | --- | --- |
 | `src/game/useGame.ts` | Holds the `RunState` and action log. Diffs state before/after each action into visual `Fx` events (hits, deaths, leverage changes). |
 | `src/game/locker.ts` | Local guest profile, season tiers, run history and cosmetic unlocks (localStorage). Cosmetic only, never touches the engine. |
-| `src/game/api.ts` | Optional read-only calls to `apps/api` (daily seed, daily leaderboard) when `NEXT_PUBLIC_API_URL` is set. |
+| `src/game/api.ts` | Calls to `apps/api` when `NEXT_PUBLIC_API_URL` is set: daily seed, leaderboard, start a ranked run, submit its action log. |
+| `src/game/wallet.ts` | Wallet sign-in: Sign-In with Ethereum via the browser's injected wallet (MetaMask, Rabby, Coinbase Wallet, wallet in-app browsers). A signature only, no transaction or gas. |
 | `src/game/describe.ts` | Read-only helpers that turn engine state into UI text (card text, intents, incoming damage). |
 | `src/scene/` | The 3D room: `Arena` (canvas, camera rig, shake), `Room` (ticker boards, crowd, rain, sirens), `Desk` (lamp, leverage lever, hedge chips, hype bulbs, position holograms), `Enemies`, `models.ts` (voxel characters authored in code), `voxel.tsx` (instanced voxel renderer), `themes.ts` (per-act look). |
 | `src/ui/` | HTML overlay: lobby, hand of cards, combat HUD, map, reward / shop / rest / event / game-over screens. |
@@ -37,6 +42,6 @@ Uses webpack (`--webpack`) rather than Turbopack, because the engine's `.js` imp
 
 ## Not done yet
 
-- X sign-in (button is stubbed; needs an X developer app) and syncing the local profile to the server.
-- Submitting the action log to `apps/api` for daily runs and VIBE points (needs sign-in).
+- WalletConnect (QR / mobile wallets outside their in-app browser) needs a WalletConnect project id.
+- X sign-in, and syncing locker/profile to the server (they live in localStorage today).
 - Sound, card draw/play animations in 3D, deck viewer.

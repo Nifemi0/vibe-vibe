@@ -1,10 +1,65 @@
-import { NEUTRAL_MODIFIERS, type MarketModifiers } from "@degen/engine";
+import { NEUTRAL_MODIFIERS, type Action, type MarketModifiers, type RunConfig } from "@degen/engine";
 
 /**
  * Read-only calls to apps/api. Set NEXT_PUBLIC_API_URL to enable; without it the lobby
  * falls back to an offline daily seed and local standings.
  */
 const API = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ?? "";
+
+export const apiEnabled = API !== "";
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    public code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** Authenticated JSON call. Throws ApiError with the server's error code. */
+export async function call<T>(method: "GET" | "POST", path: string, token: string | null, body?: unknown): Promise<T> {
+  if (!API) throw new ApiError(0, "no_api", "The game server isn't connected");
+  let res: Response;
+  try {
+    res = await fetch(`${API}${path}`, {
+      method,
+      headers: {
+        accept: "application/json",
+        ...(body !== undefined ? { "content-type": "application/json" } : {}),
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new ApiError(0, "network", "Can't reach the game server");
+  }
+  const json = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+  if (!res.ok) throw new ApiError(res.status, json.error ?? "error", json.message ?? `Request failed (${res.status})`);
+  return json as T;
+}
+
+export interface ServerRun {
+  id: string;
+  mode: "daily" | "free";
+  config: RunConfig;
+  status: "active" | "verified" | "rejected";
+}
+
+export function startServerRun(token: string, input: { mode: "daily" } | { mode: "free"; ascension: number }) {
+  return call<{ run: ServerRun; resumed: boolean }>("POST", "/runs", token, input);
+}
+
+export interface SubmitResult {
+  run: ServerRun & { score: number | null };
+  summary: { score: number; checksum: string; status: string };
+  vibeAwarded: number;
+}
+
+export function submitServerRun(token: string, id: string, actions: Action[], checksum: string) {
+  return call<SubmitResult>("POST", `/runs/${id}/submit`, token, { actions, checksum });
+}
 
 export function todayUtc(): string {
   return new Date().toISOString().slice(0, 10);

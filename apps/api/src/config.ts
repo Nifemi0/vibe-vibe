@@ -8,8 +8,8 @@ const schema = z.object({
   JWT_SECRET: z.string().min(32).default("dev-only-secret-change-me-dev-only-secret"),
   SESSION_TTL_HOURS: z.coerce.number().positive().default(24 * 7),
   /** SIWE: the domain and URI the front end signs for. */
-  SIWE_DOMAIN: z.string().default("localhost:5173"),
-  SIWE_URI: z.string().default("http://localhost:5173"),
+  SIWE_DOMAIN: z.string().default("localhost:3000"),
+  SIWE_URI: z.string().default("http://localhost:3000"),
   /** Robinhood Chain mainnet is 4663, testnet 46630. */
   CHAIN_ID: z.coerce.number().int().default(4663),
   RPC_URL: z.string().default("https://rpc.mainnet.chain.robinhood.com"),
@@ -19,7 +19,7 @@ const schema = z.object({
   CHAINLINK_FEEDS: z.string().default("[]"),
   /** Bearer token for /admin routes. Admin routes are disabled when unset. */
   ADMIN_TOKEN: z.string().optional(),
-  CORS_ORIGIN: z.string().default("http://localhost:5173"),
+  CORS_ORIGIN: z.string().default("http://localhost:3000"),
   NODE_ENV: z.string().default("development"),
 });
 
