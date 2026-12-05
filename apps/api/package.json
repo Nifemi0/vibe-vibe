@@ -1,0 +1,27 @@
+{
+  "name": "@degen/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts",
+    "migrate": "tsx src/db/migrate.ts",
+    "seed:daily": "tsx src/jobs/dailySeed.ts",
+    "settle:daily": "tsx src/jobs/settleDaily.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@degen/engine": "0.1.0",
+    "@fastify/cors": "^11.4.3",
+    "fastify": "^5.12.8",
+    "jose": "^6.2.19",
+    "pg": "^8.23.1",
+    "viem": "^2.58.10",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1"
+  }
+}
