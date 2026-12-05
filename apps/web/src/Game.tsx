@@ -1,0 +1,313 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { botAction, findCard, seedRng, summarize, type RunConfig } from "@degen/engine";
+import { useGame } from "@/game/useGame";
+import { cardView } from "@/game/describe";
+import { Arena } from "@/scene/Arena";
+import { themeFor } from "@/scene/themes";
+import { CombatHud } from "@/ui/CombatHud";
+import { PhaseScreen } from "@/ui/Screens";
+import { TopBar } from "@/ui/TopBar";
+import { Lobby } from "@/ui/Lobby";
+import { item, loadProfile, recordRun, saveProfile, type Profile } from "@/game/locker";
+import { ApiError, apiEnabled, startServerRun, submitServerRun } from "@/game/api";
+import { fetchMe, loadAuth, saveAuth, signIn, type Auth, type Me } from "@/game/wallet";
+
+export type Submission =
+  | { state: "none" }
+  | { state: "submitting" }
+  | { state: "verified"; score: number; vibe: number }
+  | { state: "rejected" | "error"; message: string };
+
+interface Pending {
+  uid: number;
+  needEnemy: boolean;
+  needPosition: boolean;
+  positionId?: number;
+}
+
+function readActOverride(): number | null {
+  const v = Number(new URLSearchParams(window.location.search).get("act"));
+  return v === 1 || v === 2 || v === 3 ? v : null;
+}
+
+export function Game() {
+  const game = useGame(new URLSearchParams(window.location.search).get("seed") ?? undefined);
+  const { state, act, clearError } = game;
+  const { run } = state;
+  const [pending, setPending] = useState<Pending | null>(null);
+  const [pixelated, setPixelated] = useState(() => localStorage.getItem("dd:pixelated") === "1");
+  const [profile, setProfileState] = useState<Profile>(loadProfile);
+  const setProfile = useCallback((p: Profile) => {
+    setProfileState(p);
+    saveProfile(p);
+  }, []);
+  // ?seed=… skips the lobby and drops you straight into a run.
+  const [screen, setScreen] = useState<"lobby" | "run">(() => {
+    const q = new URLSearchParams(window.location.search);
+    return q.has("seed") ? "run" : "lobby";
+  });
+  const recorded = useRef<string | null>(null);
+
+  // --- Wallet sign-in and server-verified runs ---------------------------------
+  const [auth, setAuth] = useState<Auth | null>(() => (apiEnabled ? loadAuth() : null));
+  const [me, setMe] = useState<Me | null>(null);
+  const [lobbyError, setLobbyError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  /** The server-side run this local run is tied to, if it is ranked. */
+  const serverRun = useRef<{ id: string; token: string } | null>(null);
+  const [submission, setSubmission] = useState<Submission>({ state: "none" });
+
+  const refreshMe = useCallback(async (a: Auth | null) => {
+    if (!a) return setMe(null);
+    try {
+      const m = await fetchMe(a);
+      if (!m) setAuth(null);
+      setMe(m);
+    } catch {
+      /* server unreachable: keep the session, try again later */
+    }
+  }, []);
+  useEffect(() => {
+    void refreshMe(auth);
+  }, [auth, refreshMe]);
+
+  const connect = useCallback(async () => {
+    setLobbyError(null);
+    setBusy(true);
+    try {
+      setAuth(await signIn());
+    } catch (e) {
+      setLobbyError(e instanceof Error ? e.message : "Sign-in failed");
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+  const signOut = useCallback(() => {
+    saveAuth(null);
+    setAuth(null);
+    setMe(null);
+  }, []);
+  const [actOverride] = useState(readActOverride);
+  const theme = themeFor(run.act, actOverride);
+  const combat = run.combat ?? state.lingerCombat;
+
+  // ?debug=1 exposes an autoplay hook for automated play-tests (uses the engine's own bot).
+  useEffect(() => {
+    if (!new URLSearchParams(window.location.search).has("debug")) return;
+    const rng = seedRng(run.config.seed, "ui-bot");
+    (window as unknown as { __degen: unknown }).__degen = {
+      phase: run.phase,
+      botStep: () => act(botAction(run, rng)),
+    };
+  }, [run, act]);
+
+  useEffect(() => localStorage.setItem("dd:pixelated", pixelated ? "1" : "0"), [pixelated]);
+
+  // Fold each finished run into the local profile exactly once.
+  useEffect(() => {
+    if (run.phase !== "gameover" && run.phase !== "victory") return;
+    const key = `${run.config.seed}:${run.actionCount}:${state.log.length}`;
+    if (recorded.current === key) return;
+    recorded.current = key;
+    setProfileState((p) => {
+      const next = recordRun(p, run);
+      saveProfile(next);
+      return next;
+    });
+  }, [run, state.log.length]);
+
+  // Submit a ranked run once it ends; the server replays the action log to verify it.
+  useEffect(() => {
+    if (run.phase !== "gameover" && run.phase !== "victory") return;
+    const sr = serverRun.current;
+    if (!sr) return;
+    serverRun.current = null;
+    setSubmission({ state: "submitting" });
+    submitServerRun(sr.token, sr.id, state.log, summarize(run).checksum)
+      .then((r) => {
+        setSubmission({ state: "verified", score: r.summary.score, vibe: r.vibeAwarded });
+        void refreshMe(auth);
+      })
+      .catch((e: unknown) => {
+        const msg = e instanceof Error ? e.message : "Submit failed";
+        setSubmission({ state: e instanceof ApiError && e.code === "replay_rejected" ? "rejected" : "error", message: msg });
+      });
+  }, [run, state.log, auth, refreshMe]);
+
+  /** Start a run. Signed in, it is registered with the server (which picks the seed) so it can be ranked. */
+  const startRun = useCallback(
+    async (cfg: RunConfig) => {
+      setLobbyError(null);
+      serverRun.current = null;
+      setSubmission({ state: "none" });
+      if (auth && apiEnabled) {
+        setBusy(true);
+        try {
+          const input = cfg.mode === "daily" ? ({ mode: "daily" } as const) : ({ mode: "free", ascension: cfg.ascension } as const);
+          const { run: sr } = await startServerRun(auth.token, input);
+          serverRun.current = { id: sr.id, token: auth.token };
+          game.newRun(sr.config);
+          setScreen("run");
+        } catch (e) {
+          if (e instanceof ApiError && e.status === 401) signOut();
+          setLobbyError(e instanceof Error ? e.message : "Couldn't start the run");
+        } finally {
+          setBusy(false);
+        }
+        return;
+      }
+      game.newRun(cfg);
+      setScreen("run");
+    },
+    [game, auth, signOut],
+  );
+
+  // Drop a half-finished card selection whenever the board changes under it.
+  useEffect(() => setPending(null), [run.actionCount, run.phase]);
+
+  useEffect(() => {
+    if (!state.error) return;
+    const t = setTimeout(clearError, 2200);
+    return () => clearTimeout(t);
+  }, [state.error, clearError]);
+
+  const play = useCallback(
+    (uid: number, target?: number, positionId?: number) => {
+      act({ type: "play_card", uid, target, positionId });
+      setPending(null);
+    },
+    [act],
+  );
+
+  const selectCard = useCallback(
+    (uid: number) => {
+      const c = run.combat;
+      if (!c) return;
+      if (pending?.uid === uid) {
+        setPending(null);
+        return;
+      }
+      const cv = cardView(findCard(run, uid));
+      const alive = c.enemies.filter((e) => e.alive);
+      const needEnemy = cv.needsEnemy && alive.length > 1;
+      const needPosition = cv.closesPosition && c.positions.length > 1;
+      if (!needEnemy && !needPosition) {
+        // Let the engine produce the error message for unaffordable or unplayable cards.
+        play(uid, cv.needsEnemy ? alive[0]?.uid : undefined);
+        return;
+      }
+      if (cv.unplayable || cv.cost > c.hype) {
+        play(uid);
+        return;
+      }
+      setPending({ uid, needEnemy, needPosition });
+    },
+    [run, pending, play],
+  );
+
+  const pickPosition = useCallback(
+    (id: number) => {
+      if (!pending?.needPosition) return;
+      if (pending.needEnemy) setPending({ ...pending, needPosition: false, positionId: id });
+      else {
+        const alive = run.combat?.enemies.filter((e) => e.alive) ?? [];
+        play(pending.uid, alive.length === 1 ? alive[0]!.uid : undefined, id);
+      }
+    },
+    [pending, play, run.combat],
+  );
+
+  const pickEnemy = useCallback(
+    (uid: number) => {
+      if (!pending?.needEnemy || pending.needPosition) return;
+      play(pending.uid, uid, pending.positionId);
+    },
+    [pending, play],
+  );
+
+  const shiftLeverage = useCallback((dir: "up" | "down") => act({ type: "shift_leverage", dir }), [act]);
+  const endTurn = useCallback(() => act({ type: "end_turn" }), [act]);
+
+  // Keyboard: 1-9 pick cards, E ends turn, ↑/↓ crank leverage, Esc cancels.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (screen !== "run" || run.phase !== "combat" || !run.combat) return;
+      if (e.key === "Escape") setPending(null);
+      else if (e.key === "e" || e.key === "E") endTurn();
+      else if (e.key === "ArrowUp") shiftLeverage("up");
+      else if (e.key === "ArrowDown") shiftLeverage("down");
+      else if (/^[1-9]$/.test(e.key)) {
+        const uid = run.combat.hand[Number(e.key) - 1];
+        if (uid !== undefined) selectCard(uid);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [run, screen, endTurn, shiftLeverage, selectCard]);
+
+  const cardStyle = useMemo(() => {
+    const c = item(profile.loadout.cards);
+    return { "--card-bg": c.color, "--card-ink": c.alt ?? "#1b1b1b" } as CSSProperties;
+  }, [profile.loadout.cards]);
+
+  const prompt = useMemo(() => {
+    if (!pending) return null;
+    if (pending.needPosition) return "Pick a position on the projector to close";
+    if (pending.needEnemy) return "Pick a target across the desk";
+    return null;
+  }, [pending]);
+
+  return (
+    <main className="game" style={cardStyle} onContextMenu={(e) => (pending ? (e.preventDefault(), setPending(null)) : undefined)}>
+      <Arena
+        theme={theme}
+        combat={combat}
+        fx={state.fx}
+        pixelated={pixelated}
+        lobby={screen === "lobby"}
+        loadout={profile.loadout}
+        aimingEnemy={!!pending?.needEnemy && !pending.needPosition}
+        aimingPosition={!!pending?.needPosition}
+        onPickEnemy={pickEnemy}
+        onPickPosition={pickPosition}
+        onLeverage={shiftLeverage}
+      />
+      {screen === "lobby" ? (
+        <Lobby
+          profile={profile}
+          onProfile={setProfile}
+          onPlay={(cfg) => void startRun(cfg)}
+          pixelated={pixelated}
+          onTogglePixel={() => setPixelated((p) => !p)}
+          wallet={{ enabled: apiEnabled, auth, me, busy, error: lobbyError, onConnect: () => void connect(), onSignOut: signOut }}
+        />
+      ) : (
+        <>
+          <TopBar
+            run={run}
+            theme={theme}
+            pixelated={pixelated}
+            onTogglePixel={() => setPixelated((p) => !p)}
+            onLobby={() => setScreen("lobby")}
+            actions={state.log.length}
+          />
+          {run.phase === "combat" && run.combat && (
+            <CombatHud
+              run={run}
+              combat={run.combat}
+              selected={pending?.uid ?? null}
+              prompt={prompt}
+              onSelect={selectCard}
+              onEndTurn={endTurn}
+              onCancel={() => setPending(null)}
+            />
+          )}
+          {run.phase !== "combat" && <PhaseScreen game={game} submission={submission} onRetry={() => { serverRun.current = null; setSubmission({ state: "none" }); game.newRun(run.config); }} onLobby={() => setScreen("lobby")} />}
+        </>
+      )}
+      {state.error && <div className="toast">{state.error}</div>}
+    </main>
+  );
+}
