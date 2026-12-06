@@ -15,9 +15,9 @@ describe("combat: the design doc's worked example (Bull vs Bear Cub)", () => {
     applyAction(run, { type: "end_turn" });
     expect(run.capital).toBe(70);
 
-    // Turn 2: Long grew to 8. Enemy intends Maul 10. Leverage 2x, Take Profit = 16, Market Order = 12, Hedge 5.
+    // Turn 2: Long grew to 8. Enemy intends Maul 9. Leverage 2x, Take Profit = 16, Market Order = 12, Hedge 5.
     expect(c().positions[0]!.value).toBe(8);
-    expect(c().enemies[0]!.intent).toMatchObject({ move: "maul", attack: { damage: 10 } });
+    expect(c().enemies[0]!.intent).toMatchObject({ move: "maul", attack: { damage: 9 } });
     c().hand = [];
     const tp = run.deck.length + 1;
     run.deck.push({ uid: tp, id: "take_profit", upgraded: false }, { uid: tp + 1, id: "market_order", upgraded: false }, { uid: tp + 2, id: "hedge", upgraded: false });
@@ -28,8 +28,8 @@ describe("combat: the design doc's worked example (Bull vs Bear Cub)", () => {
     applyAction(run, { type: "play_card", uid: tp + 2 });
     expect(c().enemies[0]!.hp).toBe(12);
     applyAction(run, { type: "end_turn" });
-    // 10 x2 = 20, minus 5 Hedge = 15. Capital 70 -> 55.
-    expect(run.capital).toBe(55);
+    // 9 x2 = 18, minus 5 Hedge = 13. Capital 70 -> 57.
+    expect(run.capital).toBe(57);
 
     // Turn 3: still 2x. Market Order hits for 12 and the Bear Cub (12 left) dies before it acts.
     expect(c().enemies[0]!.intent.liquidate).toBe(true);
@@ -63,18 +63,18 @@ describe("combat rules", () => {
 
   it("multiplies damage taken before Hedge", () => {
     const run = fightWith({ hand: ["hedge"] });
-    run.combat!.leverageIndex = 3; // 5x
+    run.combat!.leverageIndex = 2; // 3x
     applyAction(run, { type: "play_card", uid: uidOf(run, "hedge") });
     applyAction(run, { type: "end_turn" });
-    expect(run.capital).toBe(70 - (8 * 5 - 5));
+    expect(run.capital).toBe(70 - (8 * 3 - 5));
   });
 
-  it("caps hits at 20 with Stop Loss at 5x", () => {
-    const run = fightWith({ hand: [] });
+  it("caps hits at 15 with Stop Loss at 3x", () => {
+    const run = fightWith({ hand: [], enemies: [{ intent: { move: "x", attack: { damage: 12, times: 1 } } }] });
     run.relics.push("stop_loss");
-    run.combat!.leverageIndex = 3;
+    run.combat!.leverageIndex = 2;
     applyAction(run, { type: "end_turn" });
-    expect(run.capital).toBe(50);
+    expect(run.capital).toBe(55);
   });
 
   it("Liquidate wipes positions unless Hedge covers their value", () => {

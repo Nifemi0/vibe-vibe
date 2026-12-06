@@ -91,6 +91,6 @@ describe("tiers and rewards", () => {
   });
 
   it("seasons live outside the rules: RULES_VERSION is unchanged", () => {
-    expect(RULES_VERSION).toBe("0.3.1");
+    expect(RULES_VERSION).toBe("0.4.0");
   });
 });

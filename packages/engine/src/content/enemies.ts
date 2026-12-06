@@ -3,14 +3,14 @@ import type { EnemyDef } from "../types.js";
 const list: EnemyDef[] = [
   // --- Act 1 normals --------------------------------------------------------
   {
-    id: "bear_cub", name: "Bear Cub", act: 1, kind: "normal", hp: [38, 42], tags: ["bear"],
+    id: "bear_cub", name: "Bear Cub", act: 1, kind: "normal", hp: [34, 38], tags: ["bear"],
     moves: {
-      swipe: { move: "swipe", attack: { damage: 8, times: 1 } },
-      maul: { move: "maul", attack: { damage: 10, times: 1 } },
-      liquidate: { move: "liquidate", liquidate: true, attack: { damage: 6, times: 1 } },
+      swipe: { move: "swipe", attack: { damage: 7, times: 1 } },
+      maul: { move: "maul", attack: { damage: 9, times: 1 } },
+      liquidate: { move: "liquidate", liquidate: true, attack: { damage: 5, times: 1 } },
     },
     pattern: ["swipe", "maul", "liquidate"],
-    text: "Attacks for 8 to 10; every third turn Liquidates.",
+    text: "Attacks for 7 to 9; every third turn Liquidates.",
   },
   {
     id: "paper_hands", name: "Paper Hands", act: 1, kind: "normal", hp: [23, 27],
@@ -25,7 +25,7 @@ const list: EnemyDef[] = [
   {
     id: "panic_seller", name: "Panic Seller", act: 1, kind: "normal", hp: [30, 34],
     moves: {
-      dump: { move: "dump", attack: { damage: 4, times: 2 } },
+      dump: { move: "dump", attack: { damage: 3, times: 2 } },
       sell_signal: { move: "sell_signal", attack: { damage: 4, times: 1 }, addJunk: { card: "fud", count: 1 } },
       brace: { move: "brace", block: 6, strength: 1 },
     },
@@ -36,15 +36,15 @@ const list: EnemyDef[] = [
     id: "fud_spreader", name: "FUD Spreader", act: 1, kind: "normal", hp: [20, 24],
     moves: {
       rumor: { move: "rumor", panic: 1, attack: { damage: 3, times: 1 } },
-      poke: { move: "poke", attack: { damage: 6, times: 1 } },
+      poke: { move: "poke", attack: { damage: 5, times: 1 } },
     },
     pattern: ["rumor", "poke"],
-    text: "Causes Panic (draw 1 fewer card) and pokes for 6.",
+    text: "Causes Panic (draw 1 fewer card) and pokes for 5.",
   },
 
   // --- Act 1 elites ---------------------------------------------------------
   {
-    id: "leverage_shark", name: "Leverage Shark", act: 1, kind: "elite", hp: [68, 72],
+    id: "leverage_shark", name: "Leverage Shark", act: 1, kind: "elite", hp: [62, 66],
     moves: {
       margin_call: { move: "margin_call", leverageUp: true, attack: { damage: 5, times: 1 } },
       bite: { move: "bite", attack: { damage: 7, times: 1 } },
@@ -54,11 +54,11 @@ const list: EnemyDef[] = [
     text: "Forces your leverage up and punishes you for it.",
   },
   {
-    id: "bull_trap", name: "Bull Trap", act: 1, kind: "elite", hp: [74, 78], tags: ["bear"],
+    id: "bull_trap", name: "Bull Trap", act: 1, kind: "elite", hp: [68, 72], tags: ["bear"],
     moves: {
       bait: { move: "bait", block: 10, strength: 2 },
-      snap: { move: "snap", attack: { damage: 11, times: 1 } },
-      spring: { move: "spring", liquidate: true, attack: { damage: 9, times: 1 } },
+      snap: { move: "snap", attack: { damage: 10, times: 1 } },
+      spring: { move: "spring", liquidate: true, attack: { damage: 8, times: 1 } },
     },
     pattern: ["bait", "snap", "spring"],
     text: "Gets stronger every cycle and Liquidates your positions.",
@@ -66,11 +66,11 @@ const list: EnemyDef[] = [
 
   // --- Act 1 boss -----------------------------------------------------------
   {
-    id: "great_bear", name: "The Great Bear", act: 1, kind: "boss", hp: [220, 220], tags: ["bear"],
+    id: "great_bear", name: "The Great Bear", act: 1, kind: "boss", hp: [190, 190], tags: ["bear"],
     moves: {
-      heavy_swipe: { move: "heavy_swipe", attack: { damage: 16, times: 1 } },
+      heavy_swipe: { move: "heavy_swipe", attack: { damage: 14, times: 1 } },
       roar: { move: "roar", strength: 3, block: 15 },
-      double_maul: { move: "double_maul", attack: { damage: 9, times: 2 } },
+      double_maul: { move: "double_maul", attack: { damage: 8, times: 2 } },
       crash: { move: "crash", liquidate: true, attack: { damage: 12, times: 1 } },
     },
     pattern: ["heavy_swipe", "roar", "double_maul", "crash"],
@@ -85,7 +85,7 @@ const list: EnemyDef[] = [
     id: "shill_bot", name: "Shill Bot", act: 2, kind: "normal", hp: [15, 18], tags: ["bot"],
     moves: {
       shill: { move: "shill", attack: { damage: 4, times: 1 }, addJunk: { card: "fud", count: 1 } },
-      spam: { move: "spam", attack: { damage: 3, times: 2 }, addJunk: { card: "spam", count: 1 } },
+      spam: { move: "spam", attack: { damage: 3, times: 2 }, addJunk: { card: "fud", count: 1 } },
       boost: { move: "boost", block: 5, rallyAllies: 1 },
     },
     pattern: ["shill", "spam", "boost"],
@@ -199,7 +199,7 @@ const list: EnemyDef[] = [
     moves: {
       margin_call: { move: "margin_call", leverageUp: true, attack: { damage: 6, times: 1 } },
       stamp: { move: "stamp", attack: { damage: 11, times: 1 } },
-      paperwork: { move: "paperwork", block: 10, addJunk: { card: "margin_notice", count: 1 } },
+      paperwork: { move: "paperwork", block: 10, leverageUp: true },
     },
     pattern: ["margin_call", "stamp", "paperwork"],
     text: "Forces your leverage up, then stamps you while you're exposed.",

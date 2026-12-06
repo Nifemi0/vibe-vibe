@@ -1,6 +1,7 @@
 import {
   availableNodes,
   canUpgrade,
+  cardTags,
   EVENTS,
   getRelic,
   getTrader,
@@ -93,6 +94,23 @@ function SubmissionLine({ s }: { s: Submission }) {
   }
 }
 
+const COMBO_NAMES: Record<string, string> = {
+  trend: "Ride the Trend",
+  chain: "Zero-cost chain",
+  junk: "Junk to gold",
+  flip: "Hot streak",
+  squeeze: "Soak and squeeze",
+  wall: "Wall of money",
+  leverage: "All in",
+};
+
+/** The combo a reward card fits, if the deck has already started it. */
+function comboFit(run: RunState, id: string): string | null {
+  const deck = new Set(run.deck.flatMap((c) => cardTags(c.id)));
+  const t = cardTags(id).find((x) => deck.has(x));
+  return t ? COMBO_NAMES[t] ?? t : null;
+}
+
 const ACT_NAMES: Record<number, string> = { 1: "The Trading Floor", 2: "The Dark Pool", 3: "The Liquidation Core" };
 
 export function PhaseScreen({ game, submission, onRetry, onLobby }: { game: Game; submission: Submission; onRetry: () => void; onLobby: () => void }) {
@@ -129,12 +147,25 @@ export function PhaseScreen({ game, submission, onRetry, onLobby }: { game: Game
           subtitle={`+${r.cash} Cash${r.relic ? ` · Relic: ${getRelic(r.relic).name}` : ""}${r.fromBoss && run.act < run.config.acts ? ` · Next: ${ACT_NAMES[run.act + 1]} (you heal ${run.config.ascension >= 5 ? "a quarter" : "half"} of your missing Capital)` : ""}`}
           wide
         >
+          {state.best && state.best.amount >= 15 && (
+            <div className="recap">
+              Best play: {state.best.card} for {state.best.amount} damage
+            </div>
+          )}
           {r.relic && <div className="relic-get">{getRelic(r.relic).text}</div>}
-          {r.cardChoices.length > 0 && <div className="panel-sub">Add a card to your deck:</div>}
+          {r.cardChoices.length > 0 && <div className="panel-sub">Add a card to your deck. Glowing tags fit a combo you've started:</div>}
           <div className="card-row">
-            {r.cardChoices.map((id, i) => (
-              <Card key={id} card={cardView({ uid: -i - 1, id, upgraded: false })} onClick={() => act({ type: "pick_card_reward", index: i })} />
-            ))}
+            {r.cardChoices.map((id, i) => {
+              const combo = comboFit(run, id);
+              return (
+                <Card
+                  key={id}
+                  card={cardView({ uid: -i - 1, id, upgraded: false })}
+                  footer={combo ? <span className="combo-tag">Combo: {combo}</span> : undefined}
+                  onClick={() => act({ type: "pick_card_reward", index: i })}
+                />
+              );
+            })}
           </div>
           <button type="button" className="btn" onClick={() => act({ type: "pick_card_reward", index: null })}>
             {r.cardChoices.length ? "Skip" : "Continue"}

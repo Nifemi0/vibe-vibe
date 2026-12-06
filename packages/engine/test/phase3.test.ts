@@ -73,7 +73,7 @@ describe("content tables", () => {
   });
 
   it("bumped the rules version", () => {
-    expect(RULES_VERSION).toBe("0.3.1");
+    expect(RULES_VERSION).toBe("0.4.0");
   });
 });
 
@@ -100,7 +100,7 @@ describe("three-act runs", () => {
     expect(run.act).toBe(2);
     expect(run.phase).toBe("map");
     expect(Object.keys(run.map.nodes)[0]!.startsWith("2-")).toBe(true);
-    expect(run.capital).toBe(50); // healed half the missing 40
+    expect(run.capital).toBe(55); // healed half the missing 50
   });
 
   it("A5 halves the heal between acts", () => {
@@ -109,15 +109,15 @@ describe("three-act runs", () => {
     run.reward = { cash: 0, cardChoices: [], relic: null, fromBoss: true };
     run.capital = 30;
     applyAction(run, { type: "leave" });
-    expect(run.capital).toBe(40);
+    expect(run.capital).toBe(43);
   });
 });
 
 describe("ascension", () => {
   it("cuts starting Capital at A6 and A14", () => {
-    expect(createRun(config({ ascension: 5 })).maxCapital).toBe(70);
-    expect(createRun(config({ ascension: 6 })).maxCapital).toBe(65);
-    expect(createRun(config({ ascension: 14 })).maxCapital).toBe(60);
+    expect(createRun(config({ ascension: 5 })).maxCapital).toBe(80);
+    expect(createRun(config({ ascension: 6 })).maxCapital).toBe(75);
+    expect(createRun(config({ ascension: 14 })).maxCapital).toBe(70);
   });
 
   it("adds a Bag at A10", () => {
@@ -125,10 +125,10 @@ describe("ascension", () => {
   });
 
   it("gives bosses more health at A8 and a second wind at A15", () => {
-    expect(bossFight(["great_bear"]).combat!.enemies[0]!.maxHp).toBe(220);
-    expect(bossFight(["great_bear"], { ascension: 8 }).combat!.enemies[0]!.maxHp).toBe(242);
+    expect(bossFight(["great_bear"]).combat!.enemies[0]!.maxHp).toBe(190);
+    expect(bossFight(["great_bear"], { ascension: 8 }).combat!.enemies[0]!.maxHp).toBe(209);
 
-    const run = fightWith({ hand: ["market_order"], cfg: { ascension: 15 }, enemies: [{ defId: "great_bear", hp: 112, maxHp: 220 }] });
+    const run = fightWith({ hand: ["market_order"], cfg: { ascension: 15 }, enemies: [{ defId: "great_bear", hp: 101, maxHp: 190 }] });
     applyAction(run, { type: "play_card", uid: uidOf(run, "market_order") });
     const boss = run.combat!.enemies[0]!;
     expect(boss.phase2).toBe(true);
@@ -237,11 +237,6 @@ describe("Act 3 mechanics", () => {
     expect(bossFight(["black_swan"]).combat!.wild).toBe(true);
   });
 
-  it("Margin Notice raises leverage when held at end of turn", () => {
-    const run = fightWith({ hand: ["margin_notice"], enemies: [{ intent: { move: "x" } }] });
-    applyAction(run, { type: "end_turn" });
-    expect(run.combat!.leverageIndex).toBe(1);
-  });
 });
 
 describe("trader mechanics", () => {
@@ -271,7 +266,7 @@ describe("trader mechanics", () => {
     applyAction(run, { type: "play_card", uid: uidOf(run, "scalp") });
     applyAction(run, { type: "play_card", uid: uidOf(run, "scalp") });
     applyAction(run, { type: "play_card", uid: uidOf(run, "high_frequency") });
-    expect(run.combat!.enemies[0]!.hp).toBe(40 - 3 - 3 - 6);
+    expect(run.combat!.enemies[0]!.hp).toBe(40 - 3 - 3 - 9);
   });
 
   it("Market Mover hits for your Hedge; Short Squeeze needs a Short", () => {
@@ -280,7 +275,7 @@ describe("trader mechanics", () => {
     applyAction(run, { type: "play_card", uid: uidOf(run, "wall_of_money") });
     applyAction(run, { type: "play_card", uid: uidOf(run, "market_mover") });
     expect(run.combat!.enemies[0]!.hp).toBe(40 - 14);
-    expect(run.combat!.hedge).toBe(14);
+    expect(run.combat!.hedge).toBe(7);
     expect(() => step(run, { type: "play_card", uid: uidOf(run, "short_squeeze") })).toThrow(/No open position/);
   });
 

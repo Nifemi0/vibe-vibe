@@ -51,7 +51,7 @@ const list: EventDef[] = [
     market: true,
     options: [
       { label: "Ride it", text: "Start each of your next 3 fights with a free Long 10." },
-      { label: "Fade it", text: "Gain a Big Short card and 50 Cash." },
+      { label: "Fade it", text: "Gain 80 Cash. The Whale gets a Big Short card and 50 Cash instead." },
     ],
   },
 ];

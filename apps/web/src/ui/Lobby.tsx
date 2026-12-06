@@ -5,6 +5,8 @@ import { COSMETICS, isUnlocked, seasonCosmetics, tierFor, type Profile, type Slo
 import { freeRunConfig, newSeed } from "@/game/useGame";
 import { hasWallet, shortAddress, type Auth, type Me } from "@/game/wallet";
 import { AudioToggles } from "./AudioToggles";
+import { HowToPlay, tutorialDone } from "./Coach";
+import { marketEffects } from "@/game/describe";
 
 export interface WalletProps {
   enabled: boolean;
@@ -173,6 +175,9 @@ function TraderPicker({ trader, onPick, locked }: { trader: TraderId; onPick: (t
 }
 
 function PlayCard({
+  newPlayer,
+  onTutorial,
+  onHowTo,
   daily,
   onPlay,
   ranked,
@@ -181,6 +186,10 @@ function PlayCard({
   onTrader,
   maxAsc,
 }: {
+  /** No runs yet: start on Free Run (practice) so the first run isn't the one that counts. */
+  newPlayer: boolean;
+  onTutorial: () => void;
+  onHowTo: () => void;
   daily: Daily | null;
   onPlay: (cfg: RunConfig) => void;
   ranked: boolean;
@@ -190,7 +199,7 @@ function PlayCard({
   /** Highest Ascension open to this player (ranked runs unlock one level per win). */
   maxAsc: number;
 }) {
-  const [mode, setMode] = useState<"daily" | "free">("daily");
+  const [mode, setMode] = useState<"daily" | "free">(newPlayer ? "free" : "daily");
   const [ascPick, setAsc] = useState(0);
   const asc = Math.min(ascPick, maxAsc);
   const start = () => {
@@ -230,8 +239,17 @@ function PlayCard({
             <span className="k">Date</span> {daily?.date ?? "…"} UTC
           </div>
           <div>
-            <span className="k">Market</span> {m ? `${m.volatility}${m.sectorsUp.length ? ` · ${m.sectorsUp.join(", ")} up` : ""}${m.sectorsDown.length ? ` · ${m.sectorsDown.join(", ")} down` : ""}` : "…"}
+            <span className="k">Market</span> {m ? "today's rules:" : "…"}
           </div>
+          {m && (
+            <div className="market-fx">
+              {marketEffects(m).map((k) => (
+                <div key={k.text}>
+                  {k.icon} {k.text}
+                </div>
+              ))}
+            </div>
+          )}
           {daily && daily.assets.length > 0 && (
             <div className="tape" title={daily.source === "chainlink" ? "Chainlink price feeds on Robinhood Chain, 24h to 00:00 UTC" : "Test prices"}>
               {daily.assets.map((a) => {
@@ -284,6 +302,16 @@ function PlayCard({
           )}
         </div>
       )}
+      <div className="new-player">
+        {!tutorialDone() && (
+          <button type="button" className="btn tutorial-btn" onClick={onTutorial}>
+            New here? 2-minute tutorial
+          </button>
+        )}
+        <button type="button" className="btn" onClick={onHowTo}>
+          How to play
+        </button>
+      </div>
       <button type="button" className="play-btn" onClick={start} disabled={busy}>
         PLAY
         <span className="key">Enter ↵</span>
@@ -476,6 +504,7 @@ export function Lobby({
   profile,
   onProfile,
   onPlay,
+  onTutorial,
   pixelated,
   onTogglePixel,
   wallet,
@@ -483,11 +512,14 @@ export function Lobby({
   profile: Profile;
   onProfile: (p: Profile) => void;
   onPlay: (cfg: RunConfig) => void;
+  onTutorial: () => void;
   pixelated: boolean;
   onTogglePixel: () => void;
   wallet: WalletProps;
 }) {
   const [tab, setTab] = useState<Tab>("play");
+  const [howTo, setHowTo] = useState(false);
+  const newPlayer = profile.stats.runs === 0;
   const [daily, setDaily] = useState<Daily | null>(null);
   const [season, setSeason] = useState<SeasonInfo | null>(null);
   useEffect(() => {
@@ -535,6 +567,9 @@ export function Lobby({
             </div>
           </div>
           <PlayCard
+            newPlayer={newPlayer}
+            onTutorial={onTutorial}
+            onHowTo={() => setHowTo(true)}
             daily={daily}
             onPlay={onPlay}
             ranked={!!wallet.auth}
@@ -544,6 +579,15 @@ export function Lobby({
             onTrader={(t) => onProfile({ ...profile, trader: t })}
           />
         </>
+      )}
+      {howTo && (
+        <HowToPlay
+          onTutorial={() => {
+            setHowTo(false);
+            onTutorial();
+          }}
+          onClose={() => setHowTo(false)}
+        />
       )}
       {tab === "events" && <Events profile={profile} daily={daily} season={season} granted={granted} signedIn={!!wallet.auth} />}
       {tab === "locker" && (

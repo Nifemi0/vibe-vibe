@@ -2021,3 +2021,240 @@ body {
     padding-left: 12px;
   }
 }
+
+
+/* ---------------- clarity + combos (rules 0.4.0) ---------------- */
+.card-text.boosted {
+  color: #b3261e;
+}
+.card-ready {
+  box-shadow: 0 0 0 3px #ffd84a, 0 0 18px 4px rgba(255, 196, 0, 0.85), 0 5px 0 var(--ink) !important;
+  animation: ready-pulse 1.2s ease-in-out infinite;
+}
+@keyframes ready-pulse {
+  50% {
+    box-shadow: 0 0 0 3px #ffd84a, 0 0 28px 8px rgba(255, 196, 0, 0.55), 0 5px 0 var(--ink);
+  }
+}
+.card-lethal {
+  position: absolute;
+  top: -14px;
+  right: -8px;
+  background: var(--down);
+  color: #fff;
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  padding: 1px 5px;
+  transform: rotate(6deg);
+}
+.card-tips {
+  display: none;
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: 220px;
+  background: #fffdf4;
+  border: var(--line);
+  border-radius: 10px;
+  box-shadow: var(--pop);
+  padding: 7px 9px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  font-weight: 600;
+  color: var(--ink);
+  z-index: 5;
+  pointer-events: none;
+}
+.card-tips > div + div {
+  margin-top: 4px;
+}
+.hand .card:hover .card-tips,
+.hand .card.card-sel .card-tips {
+  display: block;
+}
+.combo-counter {
+  position: absolute;
+  left: 50%;
+  bottom: 196px;
+  transform: translateX(-50%);
+  z-index: 31;
+  background: var(--paper);
+  border: var(--line);
+  border-radius: 999px;
+  padding: 2px 12px;
+  font-size: 13px;
+  font-weight: 900;
+  box-shadow: var(--pop);
+  pointer-events: none;
+}
+.combo-counter.hot {
+  background: #ffd84a;
+  animation: combo-pop 0.35s ease-out;
+}
+.combo-counter.fire {
+  background: #ff8c2a;
+  color: #fff;
+  animation: combo-pop 0.35s ease-out;
+}
+@keyframes combo-pop {
+  0% {
+    transform: translateX(-50%) scale(1.5);
+  }
+}
+.positions {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.pos-line {
+  font-size: 12px;
+  font-weight: 800;
+  border-left: 5px solid #2f9e64;
+  padding-left: 6px;
+}
+.pos-line.short {
+  border-left-color: var(--down);
+}
+.pos-hint {
+  font-size: 11px;
+  color: var(--dim);
+  font-weight: 600;
+}
+.market-fx {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0;
+}
+.market-fx div {
+  font-size: 12px;
+  font-weight: 700;
+}
+.fx-payoff {
+  position: absolute;
+  left: 50%;
+  top: 34%;
+  transform: translateX(-50%);
+  padding: 10px 26px;
+  font-size: 40px;
+  font-weight: 900;
+  color: #fff;
+  background: linear-gradient(#ffcf3a, #ff8c2a);
+  border: var(--line);
+  border-radius: 16px;
+  box-shadow: 0 6px 0 var(--ink);
+  text-shadow: 3px 3px 0 var(--ink);
+  white-space: nowrap;
+  animation: payoff 1.4s ease-out forwards;
+}
+@keyframes payoff {
+  0% {
+    transform: translateX(-50%) scale(0.4) rotate(-6deg);
+    opacity: 0;
+  }
+  15% {
+    transform: translateX(-50%) scale(1.15) rotate(2deg);
+    opacity: 1;
+  }
+  30% {
+    transform: translateX(-50%) scale(1) rotate(0);
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(-50%) translateY(-40px);
+    opacity: 0;
+  }
+}
+.shake {
+  animation: shake 0.35s linear;
+}
+@keyframes shake {
+  20% { transform: translate(-6px, 3px); }
+  40% { transform: translate(5px, -4px); }
+  60% { transform: translate(-4px, -2px); }
+  80% { transform: translate(3px, 3px); }
+}
+.recap {
+  margin-top: 6px;
+  font-weight: 900;
+  color: #b36b00;
+}
+.coach {
+  position: absolute;
+  left: 50%;
+  top: 70px;
+  transform: translateX(-50%);
+  z-index: 40;
+  width: min(460px, 92vw);
+  background: #fffdf4;
+  border: var(--line);
+  border-radius: 14px;
+  box-shadow: var(--pop);
+  padding: 12px 16px;
+  font-size: 15px;
+  line-height: 1.4;
+  font-weight: 700;
+}
+.coach b {
+  color: #b36b00;
+}
+.coach .coach-step {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  color: var(--dim);
+  text-transform: uppercase;
+}
+.coach button {
+  margin-top: 8px;
+}
+.howto {
+  max-width: 560px;
+}
+.howto ul {
+  margin: 6px 0 0 18px;
+  padding: 0;
+}
+.howto li {
+  margin: 4px 0;
+  font-size: 14px;
+  line-height: 1.4;
+}
+@media (max-width: 560px) and (orientation: portrait) {
+  .combo-counter {
+    bottom: 170px;
+  }
+  .coach {
+    top: 56px;
+    font-size: 13px;
+  }
+}
+.card-row .card:hover .card-tips {
+  display: block;
+}
+.combo-tag {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 900;
+  background: #ffd84a;
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  padding: 1px 5px;
+}
+.new-player {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+  margin: 6px 0;
+}
+.tutorial-btn {
+  background: #ffd84a;
+  animation: ready-pulse 1.6s ease-in-out infinite;
+}

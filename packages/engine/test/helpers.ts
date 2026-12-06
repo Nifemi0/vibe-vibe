@@ -23,6 +23,8 @@ export function fightWith(opts: { hand: string[]; enemies?: Partial<EnemyState>[
   applyAction(run, { type: "pick_bonus", index: 2 });
   applyAction(run, { type: "choose_node", nodeId: availableNodes(run)[0]! });
   const c = run.combat!;
+  // Combat tests use a fixed 70 Capital so their numbers don't move when starting Capital is tuned.
+  run.capital = run.maxCapital = 70;
   // Replace the deck with exactly the cards we want, in hand, plus a few Hedges to draw later.
   run.deck = [];
   run.nextUid = 1;

@@ -1,5 +1,5 @@
 import { clone } from "./clone.js";
-import { cardStats, getCard, rewardPool } from "./content/cards.js";
+import { cardStats, cardTags, getCard, rewardPool } from "./content/cards.js";
 import { ENCOUNTERS, getEnemy } from "./content/enemies.js";
 import { EVENTS, REGULAR_EVENTS } from "./content/events.js";
 import { DROPPABLE_RELICS, getTrader } from "./content/relics.js";
@@ -21,7 +21,9 @@ import { nextFloat, nextInt, pick, pickWeighted, seedRng, type RngState } from "
 import type { Action, CardInstance, RewardState, RunConfig, RunState, ShopState } from "./types.js";
 
 export const BONUS_OPTIONS = ["capital_15", "rare_card", "cash_100"] as const;
-export const REST_HEAL_SHARE = 0.3;
+export const REST_HEAL_SHARE = 0.35;
+/** Capital healed after every fight you win (below Ascension 6). */
+export const WIN_HEAL = 5;
 export const CARD_PRICES = { common: 50, uncommon: 75, rare: 150 } as const;
 export const RELIC_PRICE = 150;
 export const REMOVE_BASE_PRICE = 75;
@@ -167,14 +169,7 @@ function chooseNode(run: RunState, nodeId: string, entropy: string | null): void
       const rng = seedRng(seed, `enc:${tag}`);
       const pool =
         node.type === "boss" ? table.boss : node.type === "elite" ? table.elite : node.floor <= 3 ? table.easy : table.normal;
-      const bearBoost = run.config.modifiers.sectorsDown.length > 0 ? 3 : 1;
-      const enc = pickWeighted(
-        rng,
-        pool.map((e) => ({
-          item: e,
-          weight: e.weight * (e.enemies.some((id) => getEnemy(id).tags?.includes("bear")) ? bearBoost : 1),
-        })),
-      );
+      const enc = pickWeighted(rng, pool.map((e) => ({ item: e, weight: e.weight })));
       run.phase = "combat";
       startCombat(run, node.type, enc.enemies, nodeId, entropy);
       break;
@@ -231,18 +226,21 @@ function afterCombatAction(run: RunState): void {
   run.stats.fightsWon += 1;
   if (c.room === "elite") run.stats.elitesKilled += 1;
   if (c.room === "boss") run.stats.bossesKilled += 1;
-  run.stats.leverageFinishes += c.leverageIndex;
+  // The bonus pays on leverage you actually held while the enemies acted.
+  const held = c.heldLeverageIndex ?? 0;
+  run.stats.leverageFinishes += held;
 
   const wild = run.config.modifiers.volatility === "wild";
   const base = c.room === "boss" ? 75 : c.room === "elite" ? nextInt(rng, 25, 35) : nextInt(rng, 10, 20);
   const lean = run.config.ascension >= 11 ? 0.8 : 1;
-  const cash = Math.floor(base * (1 + LEVERAGE_CASH_BONUS[c.leverageIndex]!) * (wild ? 1.25 : 1) * lean);
+  const cash = Math.floor(base * (1 + LEVERAGE_CASH_BONUS[held]!) * (wild ? 1.25 : 1) * lean);
   run.cash += cash;
 
   const choices = cardChoices(run, rng, c.room);
   const relic = c.room === "elite" ? randomRelic(run, rng) : null;
   if (relic) run.relics.push(relic);
-  if (hasRelic(run, "golden_parachute")) run.capital = Math.min(run.maxCapital, run.capital + 6);
+  const heal = (run.config.ascension >= 6 ? 0 : WIN_HEAL) + (hasRelic(run, "golden_parachute") ? 6 : 0);
+  run.capital = Math.min(run.maxCapital, run.capital + heal);
 
   run.reward = { cash, cardChoices: choices, relic, fromBoss: c.room === "boss" } satisfies RewardState;
   run.combat = null;
@@ -250,8 +248,7 @@ function afterCombatAction(run: RunState): void {
 }
 
 function cardChoices(run: RunState, rng: RngState, room: "fight" | "elite" | "boss"): string[] {
-  const n = 3 + (run.config.modifiers.sectorsUp.length > 0 ? 1 : 0);
-  const wild = run.config.modifiers.volatility === "wild";
+  const n = 3;
   const picks: string[] = [];
   let guard = 0;
   while (picks.length < n && guard++ < 50) {
@@ -262,13 +259,27 @@ function cardChoices(run: RunState, rng: RngState, room: "fight" | "elite" | "bo
             { item: "common" as const, weight: room === "elite" ? 50 : 60 },
             { item: "uncommon" as const, weight: room === "elite" ? 38 : 32 },
             // Deeper acts offer more rares.
-            { item: "rare" as const, weight: (room === "elite" ? 12 : 8) + (wild ? 5 : 0) + (run.act - 1) * 3 },
+            { item: "rare" as const, weight: (room === "elite" ? 12 : 8) + (run.act - 1) * 3 },
           ]);
     const pool = rewardPool(run.config.trader, rarity).filter((id) => !picks.includes(id));
     if (pool.length === 0) continue;
     picks.push(pick(rng, pool));
   }
-  return picks;
+  return withComboPick(run, rng, picks, room === "boss" ? ["rare"] : ["common", "uncommon"]);
+}
+
+/**
+ * Make sure at least one card on offer fits a combo the deck has started, so a deck can
+ * commit to a plan. If none does, the last choice is swapped for one that does.
+ */
+function withComboPick(run: RunState, rng: RngState, picks: string[], rarities: ("common" | "uncommon" | "rare")[]): string[] {
+  const deckTags = new Set(run.deck.flatMap((c) => cardTags(c.id)));
+  if (deckTags.size === 0 || picks.length === 0) return picks;
+  const fits = (id: string) => cardTags(id).some((t) => deckTags.has(t));
+  if (picks.some(fits)) return picks;
+  const candidates = rarities.flatMap((r) => rewardPool(run.config.trader, r)).filter((id) => fits(id) && !picks.includes(id));
+  if (candidates.length === 0) return picks;
+  return [...picks.slice(0, -1), pick(rng, candidates)];
 }
 
 function randomRelic(run: RunState, rng: RngState): string | null {
@@ -320,7 +331,7 @@ function restUpgrade(run: RunState, uid: number): void {
 }
 
 function makeShop(run: RunState, rng: RngState): ShopState {
-  const n = 5 + (run.config.modifiers.sectorsUp.length > 0 ? 1 : 0);
+  const n = 5;
   const cards: ShopState["cards"] = [];
   for (let i = 0; i < n; i++) {
     const rarity = pickWeighted(rng, [
@@ -439,8 +450,11 @@ function eventChoice(run: RunState, index: number, entropy: string | null): void
     case "market_move":
       if (index === 0) run.carryLongFights = 3;
       else {
-        addCard(run, "big_short");
-        run.cash += 50;
+        // Shorts are the Whale's mechanic; everyone else takes more Cash instead.
+        if (run.config.trader === "whale") {
+          addCard(run, "big_short");
+          run.cash += 50;
+        } else run.cash += 80;
       }
       break;
   }

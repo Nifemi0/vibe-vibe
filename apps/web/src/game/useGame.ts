@@ -38,7 +38,12 @@ export type Fx =
   | { id: number; at: number; kind: "cardPlayed"; cardType: string }
   | { id: number; at: number; kind: "turnStart" }
   | { id: number; at: number; kind: "combatStart" }
-  | { id: number; at: number; kind: "runEnd"; won: boolean };
+  | { id: number; at: number; kind: "runEnd"; won: boolean }
+  /** A big card play (30+ damage): named banner, number pop and a shake. */
+  | { id: number; at: number; kind: "payoff"; amount: number; label: string; card: string };
+
+/** Payoffs at or above this much damage get the full banner treatment. */
+export const PAYOFF_MIN = 30;
 
 type FxInput = Fx extends infer T ? (T extends Fx ? Omit<T, "id" | "at"> : never) : never;
 
@@ -53,11 +58,13 @@ export interface GameState {
   lingerCombat: CombatState | null;
   /** Waiting for the server to commit a move and reveal its entropy (ranked runs). */
   syncing: boolean;
+  /** Biggest single card play of the current (or last) fight, for the reward-screen recap. */
+  best: { amount: number; card: string } | null;
 }
 
 type Msg =
   | { type: "act"; action: Action }
-  | { type: "new"; config: RunConfig; log?: Action[]; fight?: string[] }
+  | { type: "new"; config: RunConfig; log?: Action[]; fight?: string[]; tutorial?: boolean }
   | { type: "clearError" }
   | { type: "error"; message: string }
   | { type: "syncing"; on: boolean };
@@ -106,11 +113,37 @@ export function practiceFight(config: RunConfig, ids: string[]): RunState {
   return run;
 }
 
-function init(config: RunConfig, log: Action[] = [], fight?: string[]): GameState {
+/**
+ * The guided first fight: The Bull against one Bear Cub with a stacked deck, so every new
+ * player opens a Long, levers up and cashes it out in two turns. After it, the run carries on
+ * as a normal practice run.
+ */
+export function tutorialRun(seed: string): RunState {
+  const config: RunConfig = { ...freeRunConfig(seed), modifiers: { ...NEUTRAL_MODIFIERS, volatility: "calm" } };
+  const run = createRun(config);
+  run.bonusOptions = [];
+  const node = startNodes(run.map)[0]!;
+  run.currentNode = node.id;
+  run.floor = 1;
+  run.phase = "combat";
+  startCombat(run, "fight", ["bear_cub"], node.id);
+  const c = run.combat!;
+  const uids = (id: string) => run.deck.filter((x) => x.id === id).map((x) => x.uid);
+  const [h1, h2, h3, h4] = uids("hedge");
+  const [m1, m2, m3] = uids("market_order");
+  c.hand = [h1!, uids("open_long")[0]!, m1!, h2!, m2!];
+  c.drawPile = [uids("take_profit")[0]!, m3!, h3!, uids("golden_cross")[0]!, h4!];
+  c.discard = [];
+  const bear = c.enemies[0]!;
+  bear.hp = bear.maxHp = 40;
+  return run;
+}
+
+function init(config: RunConfig, log: Action[] = [], fight?: string[], tutorial = false): GameState {
   // A resumed ranked run replays the moves the server already holds.
-  const run = fight ? practiceFight(config, fight) : createRun(config);
+  const run = tutorial ? tutorialRun(config.seed) : fight ? practiceFight(config, fight) : createRun(config);
   for (const a of log) applyAction(run, a);
-  return { run, log: [...log], error: null, fx: [], nextFxId: 1, lingerCombat: null, syncing: false };
+  return { run, log: [...log], error: null, fx: [], nextFxId: 1, lingerCombat: null, syncing: false, best: null };
 }
 
 function diff(prev: RunState, next: RunState, action: Action): FxInput[] {
@@ -143,6 +176,14 @@ function diff(prev: RunState, next: RunState, action: Action): FxInput[] {
     if (hpAfter < ea.hp) out.push({ kind: "enemyHit", uid: ea.uid, amount: ea.hp - hpAfter });
     if (!eb || !eb.alive) out.push({ kind: "enemyDown", uid: ea.uid, fled: !!eb?.fled });
   }
+  if (action.type === "play_card") {
+    const dealt = out.reduce((s, f) => s + (f.kind === "enemyHit" ? f.amount : 0), 0);
+    if (dealt > 0) {
+      const view = cardView(findCard(prev, action.uid));
+      const label = view.closesPosition || view.type === "close" ? "CASHED OUT" : dealt >= 60 ? "MARKET MOVER" : "BIG HIT";
+      out.push({ kind: "payoff", amount: dealt, label, card: view.name });
+    }
+  }
   if (b) {
     if (b.leverageIndex !== a.leverageIndex) out.push({ kind: "leverage", index: b.leverageIndex });
     if (b.nextPositionId > a.nextPositionId) out.push({ kind: "positionOpened" });
@@ -154,7 +195,7 @@ function diff(prev: RunState, next: RunState, action: Action): FxInput[] {
 function reducer(state: GameState, msg: Msg): GameState {
   switch (msg.type) {
     case "new":
-      return init(msg.config, msg.log, msg.fight);
+      return init(msg.config, msg.log, msg.fight, msg.tutorial);
     case "clearError":
       return { ...state, error: null };
     case "error":
@@ -173,6 +214,9 @@ function reducer(state: GameState, msg: Msg): GameState {
       let id = state.nextFxId;
       const fresh = diff(state.run, next, msg.action).map((f) => ({ ...f, id: id++, at: now }) as Fx);
 
+      let best = state.best;
+      if (!state.run.combat && next.combat) best = null;
+      for (const f of fresh) if (f.kind === "payoff" && f.amount > (best?.amount ?? 0)) best = { amount: f.amount, card: f.card };
       let linger = state.lingerCombat;
       if (state.run.combat && !next.combat) {
         // Fight just ended: keep the table set so the last enemy can fall.
@@ -188,6 +232,7 @@ function reducer(state: GameState, msg: Msg): GameState {
         nextFxId: id,
         lingerCombat: linger,
         syncing: state.syncing,
+        best,
       };
     }
   }
@@ -246,13 +291,13 @@ export function useGame(initialSeed?: string) {
    * Start a run. With no config, a free run on a fresh random seed. A ranked run passes a
    * `sealer`, and `log` when it resumes moves the server already committed.
    */
-  const newRun = useCallback((config?: RunConfig, opts: { sealer?: Sealer; log?: Action[]; fight?: string[] } = {}) => {
+  const newRun = useCallback((config?: RunConfig, opts: { sealer?: Sealer; log?: Action[]; fight?: string[]; tutorial?: boolean } = {}) => {
     sealer.current = opts.sealer ?? null;
     committed.current = opts.log?.length ?? 0;
     busy.current = false;
-    const fresh = init(config ?? freeRunConfig(newSeed()), opts.log, opts.fight);
+    const fresh = init(config ?? freeRunConfig(newSeed()), opts.log, opts.fight, opts.tutorial);
     shadow.current = { run: fresh.run, log: fresh.log };
-    send({ type: "new", config: fresh.run.config, log: opts.log, fight: opts.fight });
+    send({ type: "new", config: fresh.run.config, log: opts.log, fight: opts.fight, tutorial: opts.tutorial });
   }, []);
   const clearError = useCallback(() => send({ type: "clearError" }), []);
   return useMemo(() => ({ state, act, newRun, clearError }), [state, act, newRun, clearError]);

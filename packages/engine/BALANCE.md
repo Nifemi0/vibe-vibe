@@ -1,4 +1,33 @@
-# Balance notes (rules 0.3.0)
+# Balance notes (rules 0.3.0, re-checked at 0.4.0)
+
+## Easier start (rules 0.4.0)
+
+Play-testing found the game too hard early. Changes: starting Capital Bull 80, Quant 72,
+Degen 74, Whale 90; heal 5 Capital after every won fight (off from A6); rests heal 35%;
+Act 1 enemies have less health and hit about 1 less; The Great Bear 220 -> 190; the Bull starts
+with Golden Cross in place of a Market Order.
+
+`npx tsx scripts/early.ts 300` (full bot runs at A0, choppy market):
+
+```
+            dead by A1 floor 9   dead in Act 1   cleared Act 1
+before  bull      15.0%              93.0%            7.0%
+        quant      2.3%              93.3%            6.7%
+        degen      7.0%              98.3%            1.7%
+        whale      4.0%              94.3%            5.7%
+after   bull       0.0%              56.7%           43.3%
+        quant      0.0%              75.7%           24.3%
+        degen      0.0%              84.7%           15.3%
+        whale      0.0%              87.3%           12.7%
+```
+
+Most remaining bot deaths are at The Great Bear; the bot is much weaker than a person.
+
+Rules 0.4.0 (card review: leverage 1x-3x, Liquidate takes one position, combo cards, Shorts
+Whale-only, simpler Market Seed) was re-run with `npx tsx scripts/balance.ts 6 0 encounters`.
+The encounter table stayed within a few points of the one below for every fight (for example,
+Act 1 normals 12-20% lost, The Great Bear 98%). The bot doesn't plan combos, so it can't check
+the "no one-turn boss kill before Act 3" ceiling; that needs play-testing.
 
 Run the sim with `npx tsx scripts/balance.ts [runs] [ascensions] [mode]`:
 
