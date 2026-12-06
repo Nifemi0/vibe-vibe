@@ -14,12 +14,14 @@ export const Card = forwardRef<
     className?: string;
   }
 >(function Card({ card, disabled, selected, onClick, footer, style, hotkey, className }, ref) {
+  // longest word in the name: lets CSS shrink the title so no word ever has to break
+  const longest = Math.max(...card.name.split(/\s+/).map((w) => w.replace("+", "").length + (w.endsWith("+") ? 0.5 : 0)));
   return (
     <button
       ref={ref}
       type="button"
       className={`card card-${card.type} ${disabled ? "card-off" : ""} ${selected ? "card-sel" : ""} rarity-${card.rarity} ${className ?? ""}`}
-      style={{ ...style, ["--type" as string]: TYPE_COLORS[card.type] }}
+      style={{ ...style, ["--type" as string]: TYPE_COLORS[card.type], ["--L" as string]: longest }}
       onClick={onClick}
     >
       <div className="card-cost">{card.unplayable ? "–" : card.cost}</div>

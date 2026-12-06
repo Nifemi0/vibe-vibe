@@ -1959,9 +1959,6 @@ body {
 }
 
 /* small-bug sweep: keep card titles clear of the cost gem, and let picker cards grow to fit long rules text and prices */
-.card-name {
-  text-indent: 14px;
-}
 .card-row .card {
   height: auto;
   min-height: 176px;
@@ -1979,7 +1976,94 @@ body {
     gap: 10px;
   }
 }
+
+/* card titles: never hyphenate or split a word. The title sits beside the cost gem and shrinks
+   to fit its longest word (--L, set per card) into the card's width. */
+.card {
+  container-type: inline-size;
+}
 .card-name {
-  overflow-wrap: break-word;
-  hyphens: auto;
+  padding-left: 16px;
+  overflow-wrap: normal;
+  word-break: keep-all;
+  hyphens: manual;
+  font-size: min(14px, calc((100cqi - 18px) / (var(--L, 8) * 0.64)));
+}
+.card-text {
+  overflow-wrap: normal;
+  hyphens: manual;
+}
+
+/* phones: the hand is one clean row with no overlap. Cards sit side by side, upright, and the row
+   scrolls sideways when the hand is wider than the screen, so every card's text stays readable. */
+@media (max-width: 760px), (max-height: 520px) {
+  .hand {
+    left: 0;
+    right: 0;
+    max-width: none;
+    transform: none;
+    justify-content: safe center;
+    align-items: stretch;
+    gap: 7px;
+    padding: 18px 10px 6px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    pointer-events: none;
+  }
+  .hand::-webkit-scrollbar {
+    display: none;
+  }
+  .hand .card {
+    --fan: none !important;
+    pointer-events: auto;
+    margin: 0 !important;
+    width: 100px;
+    height: auto;
+    min-height: 138px;
+    flex: none;
+    scroll-snap-align: center;
+    transform: none;
+  }
+  .hand .card:hover:not(.card-off),
+  .hand .card.card-sel {
+    transform: translateY(-10px) !important;
+    margin: 0 !important;
+  }
+  .hand .card:not(.card-off):active {
+    transform: translateY(-6px) scale(0.97) !important;
+  }
+  .hand .card-cost {
+    width: 26px;
+    height: 28px;
+    top: -12px;
+    left: -8px;
+    font-size: 14px;
+  }
+  .hand .card-name {
+    padding-left: 12px;
+  }
+  .card-text {
+    font-size: 10px;
+    line-height: 1.25;
+  }
+  .hand .card-key {
+    display: none;
+  }
+}
+@media (max-width: 560px) and (orientation: portrait) {
+  .hand {
+    bottom: 4px;
+  }
+  .stats {
+    bottom: 176px;
+  }
+  .end-turn {
+    bottom: 176px;
+  }
+  .lever-pad {
+    bottom: 250px;
+  }
 }
