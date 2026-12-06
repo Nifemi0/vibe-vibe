@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { findCard, getCard, LEVERAGE_STEPS, type CombatState, type RunState } from "@degen/engine";
-import { combatConditions, handViews, incomingDamage, intentHidden, type CardView } from "@/game/describe";
+import { findCard, getCard, LEVERAGE_STEPS, marketLongBonus, type CombatState, type RunState } from "@degen/engine";
+import { combatConditions, handViews, incomingDamage, intentHidden, marketEffects, POWER_INFO, positionLine, STATUS_INFO, type CardView } from "@/game/describe";
 import { audio } from "@/game/audio";
 import { Card } from "./Card";
 
@@ -100,12 +100,15 @@ export function CombatHud({
   const n = hand.length;
   const statuses = Object.entries(combat.statuses).filter(([, v]) => v > 0);
   const powers = Object.entries(combat.powers).filter(([, v]) => v);
+  // Calm days have nothing to show in a fight.
+  const market = run.config.modifiers.volatility === "calm" && !run.config.modifiers.sectorsUp.length && !run.config.modifiers.sectorsDown.length ? [] : marketEffects(run.config.modifiers);
+  const played = combat.playedThisTurn;
 
   return (
     <>
       <div className="stats">
-        <div className="stat capital">
-          <span className="stat-label">Capital</span>
+        <div className="stat capital" title="Capital is your health. Hit 0 and the run is over.">
+          <span className="stat-label">Capital (health)</span>
           <div className="bar">
             <div className="bar-fill" style={{ width: `${(run.capital / run.maxCapital) * 100}%` }} />
             <span>
@@ -114,9 +117,9 @@ export function CombatHud({
           </div>
         </div>
         <div className="stat-row">
-          <span className="chip hype">⚡ {combat.hype} Hype</span>
-          <span className="chip hedge">🛡 {combat.hedge} Hedge</span>
-          <span className={`chip lev lev-${combat.leverageIndex}`}>⚙ {lev}x</span>
+          <span className="chip hype" title="Hype is your energy: 3 a turn to play cards.">⚡ {combat.hype} Hype</span>
+          <span className="chip hedge" title="Hedge blocks damage this turn, then it's gone.">🛡 {combat.hedge} Hedge</span>
+          <span className={`chip lev lev-${combat.leverageIndex}`} title="Leverage multiplies the damage you deal AND take.">⚙ {lev}x</span>
           <span className="chip">Turn {combat.turn}</span>
         </div>
         <div className={`incoming ${through > 0 ? "danger" : ""}`}>
@@ -124,21 +127,36 @@ export function CombatHud({
           {hiddenCount > 0 && " + ?"}
           {incoming > 0 && (through > 0 ? ` → ${through} through Hedge` : " (fully hedged)")}
         </div>
-        {(statuses.length > 0 || powers.length > 0 || conditions.length > 0) && (
+        {combat.positions.length > 0 && (
+          <div className="positions">
+            {combat.positions.map((p) => (
+              <div key={p.id} className={`pos-line ${p.kind}`}>
+                {positionLine(combat, p, marketLongBonus(run))}
+              </div>
+            ))}
+            <div className="pos-hint">Positions only deal damage when you close them with a Cash Out card.</div>
+          </div>
+        )}
+        {(statuses.length > 0 || powers.length > 0 || conditions.length > 0 || market.length > 0) && (
           <div className="stat-row">
+            {market.map((k) => (
+              <span key={k.text} className="chip" title={k.text}>
+                {k.icon} {k.text.split(":")[0]}
+              </span>
+            ))}
             {conditions.map((k) => (
               <span key={k.text} className="chip danger" title={k.text}>
                 {k.icon} {k.text}
               </span>
             ))}
-            {statuses.map(([k, v]) => (
-              <span key={k} className="chip">
-                {k} {v}
+            {statuses.map(([k]) => (
+              <span key={k} className="chip" title={STATUS_INFO[k]?.text}>
+                {STATUS_INFO[k]?.name ?? k}
               </span>
             ))}
             {powers.map(([k]) => (
-              <span key={k} className="chip power">
-                {k}
+              <span key={k} className="chip power" title={POWER_INFO[k]?.text}>
+                {POWER_INFO[k]?.name ?? k}
               </span>
             ))}
           </div>
@@ -171,6 +189,12 @@ export function CombatHud({
           <button type="button" onClick={onCancel}>
             Cancel
           </button>
+        </div>
+      )}
+
+      {played > 0 && (
+        <div key={played} className={`combo-counter ${played >= 5 ? "fire" : played >= 3 ? "hot" : ""}`}>
+          {played} card{played === 1 ? "" : "s"} this turn{played >= 5 ? " 🔥" : ""}
         </div>
       )}
 
@@ -230,7 +254,9 @@ export function CombatHud({
         <br />
         TURN
       </button>
-      <div className="help">Crank the brass lever to raise leverage (↑/↓). Damage in and out scales with it.</div>
+      <div className="help">
+        Lever (↑/↓): 1x to 3x. Multiplies damage you deal AND take. The win bonus only pays on leverage you held through an enemy turn.
+      </div>
     </>
   );
 }

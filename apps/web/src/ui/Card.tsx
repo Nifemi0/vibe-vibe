@@ -20,14 +20,24 @@ export const Card = forwardRef<
     <button
       ref={ref}
       type="button"
-      className={`card card-${card.type} ${disabled ? "card-off" : ""} ${selected ? "card-sel" : ""} rarity-${card.rarity} ${className ?? ""}`}
+      className={`card card-${card.type} ${disabled ? "card-off" : ""} ${selected ? "card-sel" : ""} ${card.ready && !disabled ? "card-ready" : ""} rarity-${card.rarity} ${className ?? ""}`}
       style={{ ...style, ["--type" as string]: TYPE_COLORS[card.type], ["--L" as string]: longest }}
       onClick={onClick}
     >
       <div className="card-cost">{card.unplayable ? "–" : card.cost}</div>
       <div className="card-name">{card.name}</div>
-      <div className="card-type">{card.type}</div>
-      <div className="card-text">{card.text}</div>
+      <div className="card-type">{card.typeLabel}</div>
+      <div className={`card-text ${card.boosted ? "boosted" : ""}`}>{card.text}</div>
+      {card.lethal && !disabled && <div className="card-lethal">LETHAL</div>}
+      {card.keywords.length > 0 && (
+        <div className="card-tips" role="tooltip">
+          {card.keywords.map((k) => (
+            <div key={k.term}>
+              <b>{k.term}</b> {k.text}
+            </div>
+          ))}
+        </div>
+      )}
       {footer && <div className="card-foot">{footer}</div>}
       {hotkey !== undefined && <div className="card-key">{hotkey}</div>}
     </button>

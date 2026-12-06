@@ -10,6 +10,7 @@ import { CombatHud } from "@/ui/CombatHud";
 import { PhaseScreen } from "@/ui/Screens";
 import { TopBar } from "@/ui/TopBar";
 import { Lobby } from "@/ui/Lobby";
+import { Coach, markTutorialDone } from "@/ui/Coach";
 import { ScreenFx } from "@/ui/ScreenFx";
 import { audio, type Track } from "@/game/audio";
 import { device } from "@/game/device";
@@ -197,6 +198,22 @@ export function Game() {
       });
   }, [run, state.log, auth, refreshMe]);
 
+  /** The guided first fight. Local and unranked; the run after it is practice. */
+  const [tutorial, setTutorial] = useState(false);
+  const startTutorial = useCallback(() => {
+    setLobbyError(null);
+    setInterrupted(false);
+    practiceFight.current = true;
+    serverRun.current = null;
+    setSubmission({ state: "none" });
+    game.newRun(undefined, { tutorial: true });
+    setTutorial(true);
+    setScreen("run");
+  }, [game]);
+  useEffect(() => {
+    if (tutorial && run.phase === "reward") markTutorialDone();
+  }, [tutorial, run.phase]);
+
   /** Start a run. Signed in, it is registered with the server (which picks the seed) so it can be ranked. */
   const startRun = useCallback(
     async (cfg: RunConfig) => {
@@ -371,7 +388,11 @@ export function Game() {
         <Lobby
           profile={profile}
           onProfile={setProfile}
-          onPlay={(cfg) => void startRun(cfg)}
+          onPlay={(cfg) => {
+            setTutorial(false);
+            void startRun(cfg);
+          }}
+          onTutorial={startTutorial}
           pixelated={pixelated}
           onTogglePixel={() => setPixelated((p) => !p)}
           wallet={{ enabled: apiEnabled, auth, me, busy, error: lobbyError, onConnect: () => void connect(), onSignOut: signOut }}
@@ -409,6 +430,15 @@ export function Game() {
         </>
       )}
       {screen === "run" && <ScreenFx fx={state.fx} />}
+      {screen === "run" && tutorial && (
+        <Coach
+          run={run}
+          onClose={() => {
+            markTutorialDone();
+            setTutorial(false);
+          }}
+        />
+      )}
       {state.error && !interrupted && <div className="toast">{state.error}</div>}
       {interrupted && screen === "run" && (
         <div className="screen">

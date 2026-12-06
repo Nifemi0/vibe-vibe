@@ -1,4 +1,10 @@
-# Balance notes (rules 0.3.0)
+# Balance notes (rules 0.3.0, re-checked at 0.4.0)
+
+Rules 0.4.0 (card review: leverage 1x-3x, Liquidate takes one position, combo cards, Shorts
+Whale-only, simpler Market Seed) was re-run with `npx tsx scripts/balance.ts 6 0 encounters`.
+The encounter table stayed within a few points of the one below for every fight (for example,
+Act 1 normals 12-20% lost, The Great Bear 98%). The bot doesn't plan combos, so it can't check
+the "no one-turn boss kill before Act 3" ceiling; that needs play-testing.
 
 Run the sim with `npx tsx scripts/balance.ts [runs] [ascensions] [mode]`:
 

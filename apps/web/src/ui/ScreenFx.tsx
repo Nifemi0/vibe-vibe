@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import type { Fx } from "@/game/useGame";
+import { PAYOFF_MIN, type Fx } from "@/game/useGame";
 import { audio, type Sfx } from "@/game/audio";
 
 /**
  * Screen-space feedback: a red flash and a big number when you take damage, a blue shimmer when
  * your hedge soaks a hit, and banners for a new fight and a new turn. It also plays every Fx's sound.
  */
-type Flash = { id: number; kind: "hurt" | "shield" | "banner"; text?: string; amount?: number };
+type Flash = { id: number; kind: "hurt" | "shield" | "banner" | "payoff"; text?: string; amount?: number };
 
 const PLAY_SFX: Record<string, Sfx> = {
   order: "play_order",
@@ -65,6 +65,19 @@ export function ScreenFx({ fx }: { fx: Fx[] }) {
           audio.play("fight");
           add.push({ id: f.id, kind: "banner", text: "Market open!" });
           break;
+        case "payoff":
+          if (f.amount >= PAYOFF_MIN) {
+            add.push({ id: f.id, kind: "payoff", text: `${f.label} ${f.amount}` });
+            later(() => audio.play("coin"), 120);
+            const root = document.querySelector("main.game");
+            if (root) {
+              root.classList.remove("shake");
+              void (root as HTMLElement).offsetWidth;
+              root.classList.add("shake");
+              later(() => root.classList.remove("shake"), 400);
+            }
+          }
+          break;
         case "runEnd":
           later(() => audio.play(f.won ? "victory" : "defeat"), 400);
           break;
@@ -73,7 +86,7 @@ export function ScreenFx({ fx }: { fx: Fx[] }) {
     if (add.length) {
       setFlashes((cur) => [...cur, ...add]);
       const ids = new Set(add.map((a) => a.id));
-      later(() => setFlashes((cur) => cur.filter((x) => !ids.has(x.id))), 1300);
+      later(() => setFlashes((cur) => cur.filter((x) => !ids.has(x.id))), 1500);
     }
   }, [fx]);
 
@@ -83,6 +96,10 @@ export function ScreenFx({ fx }: { fx: Fx[] }) {
         f.kind === "hurt" ? (
           <div key={f.id} className="fx-hurt">
             <div className="fx-hurt-num">-{f.amount}</div>
+          </div>
+        ) : f.kind === "payoff" ? (
+          <div key={f.id} className="fx-payoff">
+            {f.text}
           </div>
         ) : f.kind === "shield" ? (
           <div key={f.id} className="fx-shield" />
