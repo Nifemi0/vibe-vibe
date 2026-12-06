@@ -181,13 +181,35 @@ function startPlayerTurn(run: RunState): void {
   const draws = Math.max(0, HAND_SIZE - c.statuses.panic);
   c.statuses.panic = 0;
   drawCards(run, draws);
-  for (const e of c.enemies) if (e.alive) e.intent = chooseIntent(run, e);
+  for (const e of c.enemies) if (e.alive) e.intent = turnIntent(run, e);
+}
+
+/** Shown in place of an intent nobody can see yet. */
+export const HIDDEN_MOVE = "hidden";
+
+/** True if this enemy's move stays secret until it acts (Dark Pool Scanner reveals it). */
+export function intentIsHidden(run: RunState, e: EnemyState): boolean {
+  return !!getEnemy(e.defId).hiddenIntent && !hasRelic(run, "dark_pool_scanner");
+}
+
+/**
+ * The intent an enemy shows at the start of a turn. A hidden enemy shows nothing: its
+ * move is rolled only when it acts (from that turn's entropy in sealed runs), so not even
+ * a modified client can read it from the game state.
+ */
+function turnIntent(run: RunState, e: EnemyState): Intent {
+  return intentIsHidden(run, e) ? { move: HIDDEN_MOVE } : chooseIntent(run, e);
 }
 
 function chooseIntent(run: RunState, e: EnemyState): Intent {
   const c = run.combat!;
   const def = getEnemy(e.defId);
   const pattern = e.phase2 && def.phase2Pattern ? def.phase2Pattern : def.pattern;
+  // Hidden-intent enemies have no readable cycle: each turn is a fresh pick from their moves.
+  if (def.hiddenIntent) {
+    const options = pattern.filter((m) => def.moves[m]?.flee === undefined);
+    return intentFor(c, def, pick(c.rng, options));
+  }
   let moveName = pattern[e.patternIndex % pattern.length]!;
   e.patternIndex += 1;
   // Volatility makes enemies less predictable (never for a scripted flee).
@@ -209,14 +231,16 @@ function intentFor(c: CombatState, def: EnemyDef, moveName: string): Intent {
 }
 
 /** Lucky Dice: swap one enemy's intent for a different move from its pattern. */
-export function rerollIntent(run: RunState, targetUid: number): void {
+export function rerollIntent(run: RunState, targetUid: number, entropy: string | null = null): void {
   const c = run.combat!;
   if (!c.rerollAvailable) fail("No re-roll left this fight");
   const e = aliveEnemies(c).find((x) => x.uid === targetUid) ?? fail(`Enemy ${targetUid} is not a valid target`);
+  if (e.intent.move === HIDDEN_MOVE) fail("You can't re-roll an intent you can't see");
   const def = getEnemy(e.defId);
   const pattern = e.phase2 && def.phase2Pattern ? def.phase2Pattern : def.pattern;
   const options = [...new Set(pattern)].filter((m) => m !== e.intent.move && def.moves[m]?.flee === undefined);
   if (options.length === 0) fail(`${def.name} has nothing else to do`);
+  if (entropy) c.rng = seedRng(entropy, `reroll:${run.actionCount}`);
   e.intent = intentFor(c, def, pick(c.rng, options));
   c.rerollAvailable = false;
 }
@@ -266,13 +290,17 @@ export function endTurn(run: RunState, entropy: string | null = null): void {
   c.hand = [];
   if (combatOutcome(run)) return;
 
-  for (const e of c.enemies) {
+  // Everything random from here on (hidden moves, Black Swan flips, summons, next turn's
+  // draws and intents) comes from fresh entropy in sealed runs, revealed only after the
+  // player has committed to ending the turn.
+  if (entropy) c.rng = seedRng(entropy, `turn:${c.turn + 1}`);
+  // A snapshot: anyone summoned this turn waits for the next one to act.
+  for (const e of [...c.enemies]) {
     if (!e.alive) continue;
+    if (e.intent.move === HIDDEN_MOVE) e.intent = chooseIntent(run, e);
     enemyAct(run, e);
     if (combatOutcome(run)) return;
   }
-  // Next turn's draws, reshuffles and intent rolls come from fresh entropy in sealed runs.
-  if (entropy) c.rng = seedRng(entropy, `turn:${c.turn + 1}`);
   startPlayerTurn(run);
 }
 
@@ -354,7 +382,7 @@ function summon(run: RunState, defId: string): void {
     uid, defId, hp, maxHp: hp, block: 0, strength: 0, patternIndex: 0, phase2: false,
     intent: { move: "none" }, alive: true, fled: false,
   };
-  e.intent = chooseIntent(run, e);
+  // It sits out this enemy turn; the player turn that follows rolls its first move.
   c.enemies.push(e);
 }
 
@@ -503,7 +531,13 @@ function validate(run: RunState, effects: Effect[], ctx: PlayContext): void {
   if (opens > 0 && c.positions.length + opens > MAX_POSITIONS) fail(`You can hold at most ${MAX_POSITIONS} positions`);
 }
 
-export function playCard(run: RunState, uid: number, targetUid: number | undefined, positionId: number | undefined): void {
+export function playCard(
+  run: RunState,
+  uid: number,
+  targetUid: number | undefined,
+  positionId: number | undefined,
+  entropy: string | null = null,
+): void {
   const c = run.combat!;
   const handIdx = c.hand.indexOf(uid);
   if (handIdx < 0) fail(`Card ${uid} is not in hand`);
@@ -526,6 +560,8 @@ export function playCard(run: RunState, uid: number, targetUid: number | undefin
   }
   const ctx: PlayContext = { target, positionId };
   validate(run, effects, ctx);
+  // A gamble card in a sealed run: its flip comes from entropy revealed after the play.
+  if (entropy) c.rng = seedRng(entropy, `play:${run.actionCount}`);
 
   c.hype -= cost;
   c.hand.splice(handIdx, 1);

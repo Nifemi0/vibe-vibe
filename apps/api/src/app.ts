@@ -16,6 +16,7 @@ import {
   dailyLeaderboard,
   getRun,
   startRun,
+  ascensionUnlocked,
   startRunSchema,
   submitRun,
   submitRunSchema,
@@ -101,7 +102,12 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 
     app.get("/me", async (req) => {
       const s = await session(req);
-      return { playerId: s.playerId, address: s.address, vibe: await balance(db, s.playerId) };
+      return {
+        playerId: s.playerId,
+        address: s.address,
+        vibe: await balance(db, s.playerId),
+        ascensionUnlocked: await ascensionUnlocked(db, s.playerId),
+      };
     });
 
     app.get("/me/vibe", async (req) => {

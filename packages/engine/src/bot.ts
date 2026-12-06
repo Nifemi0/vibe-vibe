@@ -265,10 +265,14 @@ function planTurn(run: RunState, rng: RngState): { action: Action; before: strin
   return best.seq;
 }
 
+/** Sealed moves are tried with a stand-in value: the bot only needs a rough idea. */
+const PROBE = "0".repeat(32);
+const probe = (run: RunState, action: Action): Action => (needsEntropy(run, action) ? withEntropy(action, PROBE) : action);
+
 function tryApply(run: RunState, action: Action): RunState | null {
   try {
     const copy = clone(run);
-    applyAction(copy, action);
+    applyAction(copy, probe(run, action));
     return copy;
   } catch (err) {
     if (err instanceof EngineError) return null;
@@ -278,7 +282,7 @@ function tryApply(run: RunState, action: Action): RunState | null {
 
 function isLegal(run: RunState, action: Action): boolean {
   try {
-    applyAction(clone(run), action);
+    applyAction(clone(run), probe(run, action));
     return true;
   } catch (err) {
     if (err instanceof EngineError) return false;
@@ -301,7 +305,7 @@ export function playBotRun(
   const actions: Action[] = [];
   while (state.phase !== "gameover" && state.phase !== "victory" && actions.length < maxActions) {
     let a = botAction(state, rng);
-    if (needsEntropy(state.config, a)) {
+    if (needsEntropy(state, a)) {
       if (!entropyFor) throw new EngineError("This run is sealed: pass entropyFor");
       a = withEntropy(a, entropyFor(state.actionCount, a));
     }

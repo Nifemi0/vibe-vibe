@@ -33,9 +33,9 @@ const entropy = z.string().regex(/^[0-9a-f]{32}$/).optional();
 export const actionSchema: z.ZodType<Action> = z.discriminatedUnion("type", [
   z.object({ type: z.literal("pick_bonus"), index: int }),
   z.object({ type: z.literal("choose_node"), nodeId: z.string().max(32), entropy }),
-  z.object({ type: z.literal("play_card"), uid: int, target: int.optional(), positionId: int.optional() }),
+  z.object({ type: z.literal("play_card"), uid: int, target: int.optional(), positionId: int.optional(), entropy }),
   z.object({ type: z.literal("shift_leverage"), dir: z.enum(["up", "down"]) }),
-  z.object({ type: z.literal("reroll_intent"), target: int }),
+  z.object({ type: z.literal("reroll_intent"), target: int, entropy }),
   z.object({ type: z.literal("end_turn"), entropy }),
   z.object({ type: z.literal("pick_card_reward"), index: int.nullable() }),
   z.object({ type: z.literal("rest_heal") }),
@@ -121,6 +121,20 @@ export function entropyFor(secret: string, runId: string, index: number): string
   return createHmac("sha256", Buffer.from(secret, "hex")).update(`${runId}:${index}`).digest("hex").slice(0, 32);
 }
 
+/**
+ * The highest Ascension a player may pick for a ranked run: one above their best verified
+ * ranked win (A0 until they win one). Practice runs can use any level, since they earn nothing.
+ */
+export async function ascensionUnlocked(db: Queryable, playerId: number): Promise<number> {
+  const r = await db.query(
+    `SELECT MAX((config->>'ascension')::int) AS best FROM runs
+     WHERE player_id = $1 AND status = 'verified' AND outcome = 'victory' AND config->>'entropy' = 'server'`,
+    [playerId],
+  );
+  const best = r.rows[0]?.best as number | null;
+  return best === null || best === undefined ? 0 : Math.min(MAX_ASCENSION, best + 1);
+}
+
 export interface StartedRun {
   run: RunRecord;
   resumed: boolean;
@@ -175,6 +189,12 @@ export async function startRun(
   }
   // A seed the player chose (or an old daily) can be solved offline, so it is practice only.
   const ranked = !input.seed && !input.date;
+  if (ranked && (input.ascension ?? 0) > 0) {
+    const unlocked = await ascensionUnlocked(db, playerId);
+    if ((input.ascension ?? 0) > unlocked) {
+      throw new HttpError(403, "ascension_locked", `Ascension ${input.ascension} is locked: win a ranked run at Ascension ${unlocked} first`);
+    }
+  }
   const config: RunConfig = {
     seed, mode: "free", trader: (input.trader ?? "bull") as RunConfig["trader"], ascension: input.ascension ?? 0, modifiers, acts: ACTS_AVAILABLE, entropy: ranked ? "server" : "seed",
   };
@@ -268,17 +288,17 @@ export async function commitActions(
 
     const fresh = body.actions.map((a) => ({ ...a }));
     let entropy: string | undefined;
+    // Whether a move needs entropy can depend on the state (a gamble card), so check as we go.
+    const state = storedState(row);
     fresh.forEach((a, i) => {
       if ("entropy" in a && a.entropy !== undefined) throw illegal(body.from + i, "entropy comes from the server");
-      if (needsEntropy(config, a)) {
+      if (needsEntropy(state, a)) {
         if (i !== fresh.length - 1) throw illegal(body.from + i, "commit before each move that needs entropy");
         entropy = entropyFor(row.secret, row.id, body.from + i);
         (a as { entropy?: string }).entropy = entropy;
       }
+      applyAll(state, [a], body.from + i);
     });
-
-    const state = storedState(row);
-    applyAll(state, fresh, body.from);
     const all = [...committed, ...fresh];
     await c.query("UPDATE runs SET actions = $2, action_count = $3, state = $4, last_action_at = $5 WHERE id = $1", [
       runId, JSON.stringify(all), all.length, JSON.stringify(state), now,
@@ -332,15 +352,15 @@ export async function submitRun(
 
     if (!sameLog(body.actions.slice(0, committed.length), committed)) return reject("The log doesn't match the committed turns");
     const rest = body.actions.slice(committed.length);
-    const unsealed = rest.findIndex((a) => needsEntropy(config, a));
-    if (unsealed >= 0) return reject(`Action ${committed.length + unsealed} was never committed to the server`);
-
     const state = storedState(row);
-    try {
-      applyAll(state, rest, committed.length);
-    } catch (err) {
-      if (err instanceof HttpError) return reject(err.message);
-      throw err;
+    for (let i = 0; i < rest.length; i++) {
+      if (needsEntropy(state, rest[i]!)) return reject(`Action ${committed.length + i} was never committed to the server`);
+      try {
+        applyAll(state, [rest[i]!], committed.length + i);
+      } catch (err) {
+        if (err instanceof HttpError) return reject(err.message);
+        throw err;
+      }
     }
     if (state.phase !== "gameover" && state.phase !== "victory") throw badRequest("run_not_finished", "The run isn't over yet");
     const result = await finalize(c, row, body.actions, body.checksum, now);
@@ -363,8 +383,19 @@ async function finalize(
 ): Promise<SubmitResult | { rejected: string }> {
   const config = row.config as RunConfig;
   if (config.entropy === "server") {
-    const bad = actions.findIndex((a, i) => needsEntropy(config, a) && (a as { entropy?: string }).entropy !== entropyFor(row.secret, row.id, i));
-    if (bad >= 0) return { rejected: `Action ${bad} has entropy the server didn't issue` };
+    // Walk the log so state-dependent moves (gamble cards) are checked too.
+    const walk = createRun(config);
+    for (let i = 0; i < actions.length; i++) {
+      const a = actions[i]!;
+      if (needsEntropy(walk, a) && (a as { entropy?: string }).entropy !== entropyFor(row.secret, row.id, i)) {
+        return { rejected: `Action ${i} has entropy the server didn't issue` };
+      }
+      try {
+        applyAction(walk, a);
+      } catch {
+        break; // the replay below reports it
+      }
+    }
   }
   const replay = replayRun(config, actions);
   if (!replay.ok) return { rejected: `Action ${replay.actionIndex} is illegal: ${replay.error}` };

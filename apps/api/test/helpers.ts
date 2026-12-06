@@ -78,7 +78,7 @@ export async function playRanked(
   while (state.phase !== "gameover" && state.phase !== "victory") {
     if (opts.stopAfter !== undefined && log.length >= opts.stopAfter) return { log, state, committed };
     let a = botAction(state, rng);
-    if (needsEntropy(run.config, a)) {
+    if (needsEntropy(state, a)) {
       const res = await ctx.app.inject({
         method: "POST", url: `/runs/${run.id}/actions`, headers: auth(token),
         payload: { from: committed, actions: [...log.slice(committed), a] },

@@ -15,4 +15,4 @@ export * from "./ascension.js";
 export { EVENTS, REGULAR_EVENTS } from "./content/events.js";
 
 /** Bump when rules change in a way that changes replays. Stored with every run. */
-export const RULES_VERSION = "0.3.0";
+export const RULES_VERSION = "0.3.1";

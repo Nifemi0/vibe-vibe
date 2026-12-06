@@ -82,14 +82,16 @@ export async function signIn(): Promise<Auth> {
 export interface Me {
   address: string;
   vibe: number;
+  /** Highest Ascension this player may pick for a ranked run. */
+  ascensionUnlocked: number;
 }
 
 /** Check a stored session; returns null (and forgets it) when it has expired. */
 export async function fetchMe(auth: Auth): Promise<Me | null> {
   try {
-    const me = await call<{ address: string; vibe: number | { balance: number } }>("GET", "/me", auth.token);
+    const me = await call<{ address: string; vibe: number | { balance: number }; ascensionUnlocked?: number }>("GET", "/me", auth.token);
     const vibe = typeof me.vibe === "number" ? me.vibe : (me.vibe?.balance ?? 0);
-    return { address: me.address, vibe };
+    return { address: me.address, vibe, ascensionUnlocked: me.ascensionUnlocked ?? 0 };
   } catch (e) {
     if (e instanceof ApiError && e.status === 401) {
       saveAuth(null);

@@ -73,7 +73,7 @@ describe("content tables", () => {
   });
 
   it("bumped the rules version", () => {
-    expect(RULES_VERSION).toBe("0.3.0");
+    expect(RULES_VERSION).toBe("0.3.1");
   });
 });
 

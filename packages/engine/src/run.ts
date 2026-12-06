@@ -97,9 +97,9 @@ export function applyAction(run: RunState, action: Action): void {
       chooseNode(run, action.nodeId, entropy);
       break;
     case "combat":
-      if (action.type === "play_card") playCard(run, action.uid, action.target, action.positionId);
+      if (action.type === "play_card") playCard(run, action.uid, action.target, action.positionId, entropy);
       else if (action.type === "shift_leverage") shiftLeverage(run, action.dir);
-      else if (action.type === "reroll_intent") rerollIntent(run, action.target);
+      else if (action.type === "reroll_intent") rerollIntent(run, action.target, entropy);
       else if (action.type === "end_turn") endTurn(run, entropy);
       else fail(`${action.type} is not allowed in combat`);
       afterCombatAction(run);

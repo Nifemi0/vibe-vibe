@@ -50,16 +50,19 @@ describe("sealed (server entropy) runs", () => {
     expect(firstFight(ent("a"))).toEqual(a);
   });
 
-  it("only the three committed action types need entropy", () => {
+  it("only committed action types need entropy (plus gamble cards, checked against the run)", () => {
     const acts: Action[] = [
       { type: "choose_node", nodeId: "1-1-0" },
       { type: "end_turn" },
       { type: "event_choice", index: 0 },
       { type: "play_card", uid: 1 },
       { type: "pick_card_reward", index: null },
+      { type: "reroll_intent", target: 1 },
     ];
-    expect(acts.map((a) => needsEntropy(sealed, a))).toEqual([true, true, true, false, false]);
-    expect(acts.map((a) => needsEntropy(config(), a))).toEqual([false, false, false, false, false]);
+    const sealedRun = createRun(sealed);
+    const seedRun = createRun(config());
+    expect(acts.map((a) => needsEntropy(sealedRun, a))).toEqual([true, true, true, false, false, true]);
+    expect(acts.map((a) => needsEntropy(seedRun, a))).toEqual([false, false, false, false, false, false]);
     expect(stripEntropy(withEntropy({ type: "end_turn" }, ent("z")))).toEqual({ type: "end_turn" });
   });
 
