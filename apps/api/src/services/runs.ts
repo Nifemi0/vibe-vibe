@@ -426,7 +426,6 @@ export async function submitRun(
   await refuseIfStale(db, playerId, runId);
   const out = await withTx(db, async (c): Promise<SubmitResult | { rejected: string }> => {
     const row = await lockActiveRun(c, playerId, runId);
-    const config = row.config as RunConfig;
     const committed: Action[] = row.actions ?? [];
     const reject = async (reason: string) => {
       // A rejected run is final: it is stored (for review) and can't be resubmitted.

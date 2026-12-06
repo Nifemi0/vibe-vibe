@@ -268,11 +268,10 @@ export function PhaseScreen({ game, submission, onRetry, onLobby }: { game: Game
             <div>Damage dealt {s.stats.damageDealt}</div>
             <div>Cards played {s.stats.cardsPlayed}</div>
             <SubmissionLine s={submission} />
-            <div className="seed">Seed {run.config.seed} · {state.log.length} actions · checksum {s.checksum.slice(0, 10)}</div>
           </div>
           <div className="btn-row">
             <button type="button" className="btn primary" onClick={onRetry}>
-              Retry this seed{submission.state !== "none" ? " (practice)" : ""}
+              Replay this dungeon{submission.state !== "none" ? " (practice)" : ""}
             </button>
             <button type="button" className="btn" onClick={onLobby}>
               Back to lobby

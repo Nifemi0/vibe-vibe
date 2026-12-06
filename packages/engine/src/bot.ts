@@ -280,16 +280,6 @@ function tryApply(run: RunState, action: Action): RunState | null {
   }
 }
 
-function isLegal(run: RunState, action: Action): boolean {
-  try {
-    applyAction(clone(run), probe(run, action));
-    return true;
-  } catch (err) {
-    if (err instanceof EngineError) return false;
-    throw err;
-  }
-}
-
 /**
  * Play a whole run with the bot. Returns the action log and final state.
  * Sealed (server-entropy) runs need `entropyFor`, which stands in for the server.

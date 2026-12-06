@@ -136,12 +136,14 @@ function Lever({
   theme,
   index,
   locked,
+  showLock,
   knob,
   onShift,
 }: {
   theme: ActTheme;
   index: number;
   locked: boolean;
+  showLock: boolean;
   knob: string;
   onShift: (dir: "up" | "down") => void;
 }) {
@@ -213,7 +215,7 @@ function Lever({
         <planeGeometry args={[0.36, 0.09]} />
         <meshBasicMaterial map={plate} toneMapped={false} />
       </mesh>
-      {locked && <Label text="LOCKED" color="#ffcf3a" position={[0, 0.03, 0.42]} scale={0.16} />}
+      {showLock && <Label text="LOCKED" color="#ffcf3a" position={[0, 0.03, 0.42]} scale={0.16} />}
     </group>
   );
 }
@@ -372,7 +374,7 @@ export function Desk({
       <DeskBody theme={theme} wood={item(loadout.desk).color} />
       <Lamp theme={theme} />
       <Terminal theme={theme} leverageIndex={lev} />
-      <Lever theme={theme} index={lev} knob={item(loadout.knob).color} locked={!combat || combat.leverageShiftedThisTurn} onShift={onLeverage} />
+      <Lever theme={theme} index={lev} knob={item(loadout.knob).color} locked={!combat || combat.leverageShiftedThisTurn} showLock={!!combat?.leverageShiftedThisTurn} onShift={onLeverage} />
       <HypeBulbs hype={combat?.hype ?? 0} />
       <HedgeChips hedge={combat?.hedge ?? 0} color={chips.color} stripe={chips.alt ?? "#ffffff"} />
       <CardPile count={combat?.drawPile.length ?? 0} position={[-0.72, DESK.top, 0.32]} label="DRAW" color="#f3ead2" />
