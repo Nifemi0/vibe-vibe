@@ -1,6 +1,6 @@
 # @degen/web: the 3D trading desk
 
-First-person trading-desk front end for Degen Descent in a bright, chunky voxel style, with a lobby (profile, season tier, events, locker, standings). Built with Next.js + React Three Fiber.
+First-person trading-desk front end for Degen Descent in a hand-cut low-poly style (a sunset trading floor, a midnight dark pool, a furnace-red liquidation core), with a lobby (profile, season tier, events, locker, standings). Built with Next.js + React Three Fiber.
 The rules are **not** reimplemented here: every click becomes an engine `Action`, applied with
 `step()` from `@degen/engine`, and the full action log is kept so the API can replay and verify the run.
 
@@ -24,7 +24,7 @@ Uses webpack (`--webpack`) rather than Turbopack, because the engine's `.js` imp
 | `src/game/api.ts` | Calls to `apps/api` when `NEXT_PUBLIC_API_URL` is set: daily seed, leaderboard, start or resume a ranked run, commit each turn (`/runs/:id/actions`), submit its action log. |
 | `src/game/wallet.ts` | Wallet sign-in: Sign-In with Ethereum via the browser's injected wallet (MetaMask, Rabby, Coinbase Wallet, wallet in-app browsers). A signature only, no transaction or gas. |
 | `src/game/describe.ts` | Read-only helpers that turn engine state into UI text (card text, intents, incoming damage). |
-| `src/scene/` | The 3D room: `Arena` (canvas, camera rig, shake), `Room` (ticker boards, crowd, rain, sirens), `Desk` (lamp, leverage lever, hedge chips, hype bulbs, position holograms), `Enemies`, `models.ts` (voxel characters authored in code), `voxel.tsx` (instanced voxel renderer), `themes.ts` (per-act look). |
+| `src/scene/` | The 3D room: `Arena` (canvas, camera rig, shake), `Room` (ticker boards, crowd, rain, sirens), `Desk` (lamp, leverage lever, hedge chips, hype bulbs, position holograms), `Enemies`, `characters.ts` (the low-poly cast authored in code), `facet.ts` (low-poly sculpting kit), `lowpoly.tsx` / `voxel.tsx` (faceted prop renderers), `themes.ts` (per-act look). |
 | `src/ui/` | HTML overlay: lobby, hand of cards, combat HUD, map, reward / shop / rest / event / game-over screens. |
 
 ## Controls
@@ -52,8 +52,8 @@ Uses webpack (`--webpack`) rather than Turbopack, because the engine's `.js` imp
 
 ## Look and feel (Phase 2)
 
-- Characters are sculpted voxel by voxel in code (`src/scene/sculpt.ts` kit, `src/scene/characters.ts` cast). Each is a six-part rig (body, head, arms, legs) meshed with only visible faces plus per-vertex AO, so a character is 6 draw calls and no model files.
-- Animations: idle, wind-up and lunge on enemy attacks, flinch on hits, run-away on flee, voxel shatter on death (`src/scene/Enemies.tsx`). Bursts come from one pooled particle mesh (`src/scene/particles.tsx`).
+- Characters are sculpted in code in a low-poly style (`src/scene/facet.ts` kit, `src/scene/characters.ts` cast): every shape is the convex hull of a few jittered points, flat-shaded with a per-facet colour wobble. Each is a six-part rig (body, head, arms, legs), so a character is 6 draw calls and no model files. Look-dev renders and the Blender scripts behind the style live in the project files (`degen-3d/blender/`).
+- Animations: idle, wind-up and lunge on enemy attacks, flinch on hits, run-away on flee, shatter into shards on death (`src/scene/Enemies.tsx`). Bursts come from one pooled particle mesh (`src/scene/particles.tsx`).
 - Audio is synthesized with Web Audio (`src/game/audio.ts`): SFX recipes plus a loop per act, with drums only in fights. Music and SFX toggles are saved per device.
 - Card motion (deal, play, discard) is CSS plus measured ghost cards (`src/ui/CombatHud.tsx`); screen flashes and banners live in `src/ui/ScreenFx.tsx`.
 - Phones and wallet browsers (`src/game/device.ts`): capped pixel ratio, adaptive resolution (drei PerformanceMonitor), smaller shadows, no MSAA, on-screen leverage buttons, portrait layouts, safe-area insets, audio paused in the background.

@@ -11,7 +11,7 @@ import { burst } from "./particles";
 
 export type RigRefs = Partial<Record<PartName, THREE.Group | null>>;
 
-/** A sculpted voxel character: six meshes, each on its own joint. */
+/** A sculpted low-poly character: six meshes, each on its own joint. */
 export function Rig({ ch, material, rig }: { ch: Character; material: THREE.Material; rig: React.RefObject<RigRefs> }) {
   return (
     <group>
@@ -36,7 +36,7 @@ export function Rig({ ch, material, rig }: { ch: Character; material: THREE.Mate
 }
 
 export function useRigMaterial() {
-  const m = useMemo(() => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 }), []);
+  const m = useMemo(() => new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.62, metalness: 0 }), []);
   useLayoutEffect(() => () => m.dispose(), [m]);
   return m;
 }
@@ -159,7 +159,7 @@ function EnemyFigure({
     g.rotation.y = THREE.MathUtils.damp(g.rotation.y, face, 6, dt);
     g.rotation.x = -recoil * 0.5;
 
-    // shatter: the figure pops out of existence as its voxels fly
+    // shatter: the figure pops out of existence as its shards fly
     if (inner.current) {
       const goal = isDead && !fled ? 0.001 : scale;
       const s = THREE.MathUtils.damp(inner.current.scale.x, goal, isDead ? 14 : 10, dt);

@@ -22,7 +22,8 @@ export function TopBar({
       <div className="tb-left">
         <span className="tb-title">DEGEN DESCENT</span>
         <span className="tb-act">
-          Act {theme.id} · {theme.name}
+          Act {theme.id}
+          <span className="tb-actname"> · {theme.name}</span>
         </span>
         <span>Floor {run.floor}</span>
         <span>💵 {run.cash}</span>
@@ -46,11 +47,17 @@ export function TopBar({
           seed {run.config.seed}
         </span>
         <AudioToggles />
-        <button type="button" className="retro" onClick={onTogglePixel}>
-          {pixelated ? "Retro on" : "Retro off"}
+        <button type="button" className={`retro ${pixelated ? "" : "off"}`} title="Retro pixel look" aria-pressed={pixelated} onClick={onTogglePixel}>
+          <span className="full">{pixelated ? "Retro on" : "Retro off"}</span>
+          <span className="short" aria-hidden>
+            ▦
+          </span>
         </button>
-        <button type="button" onClick={onLobby}>
-          Lobby
+        <button type="button" title="Back to the lobby" onClick={onLobby}>
+          <span className="full">Lobby</span>
+          <span className="short" aria-hidden>
+            ⌂
+          </span>
         </button>
       </div>
     </div>

@@ -1,5 +1,9 @@
 import type { Metadata, Viewport } from "next";
+import { JetBrains_Mono, Rubik } from "next/font/google";
 import "./globals.css";
+
+const display = Rubik({ subsets: ["latin"], weight: ["500", "700", "800", "900"], variable: "--font-display", display: "swap" });
+const mono = JetBrains_Mono({ subsets: ["latin"], weight: ["500", "700", "800"], variable: "--font-mono", display: "swap" });
 
 export const metadata: Metadata = {
   title: "Degen Descent",
@@ -12,12 +16,12 @@ export const viewport: Viewport = {
   maximumScale: 1,
   userScalable: false,
   viewportFit: "cover",
-  themeColor: "#8fd8ff",
+  themeColor: "#e98a76",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" className={`${display.variable} ${mono.variable}`}>
       <body>{children}</body>
     </html>
   );

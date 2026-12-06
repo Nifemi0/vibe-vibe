@@ -3,8 +3,8 @@ import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 
 /**
- * One pooled, instanced mesh of little cubes for every burst in the scene: hit chips, sparks,
- * shatter debris, coins. Anything can call `burst()`; the pool recycles the oldest cubes.
+ * One pooled, instanced mesh of little faceted shards for every burst in the scene: hit chips, sparks,
+ * shatter debris, coins. Anything can call `burst()`; the pool recycles the oldest shards.
  */
 export interface Burst {
   at: [number, number, number];
@@ -53,7 +53,8 @@ export function Particles({ max = MAX }: { max?: number }) {
   }, [max]);
   const o = useMemo(() => new THREE.Object3D(), []);
   const c = useMemo(() => new THREE.Color(), []);
-  const geo = useMemo(() => new THREE.BoxGeometry(1, 1, 1), []);
+  // faceted shards (an octahedron) to match the low-poly cast rather than voxel cubes
+  const geo = useMemo(() => new THREE.OctahedronGeometry(0.7, 0), []);
   useLayoutEffect(() => () => geo.dispose(), [geo]);
 
   useLayoutEffect(() => {
@@ -154,7 +155,7 @@ export function Particles({ max = MAX }: { max?: number }) {
   return (
     <>
       <instancedMesh ref={solid} args={[geo, undefined, max]} frustumCulled={false} castShadow={false}>
-        <meshStandardMaterial roughness={0.8} />
+        <meshStandardMaterial roughness={0.6} flatShading />
       </instancedMesh>
       <instancedMesh ref={glow} args={[geo, undefined, max]} frustumCulled={false}>
         <meshBasicMaterial toneMapped={false} />

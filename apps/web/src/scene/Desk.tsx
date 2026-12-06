@@ -22,10 +22,10 @@ function Label({ text, color, position, scale = 0.32 }: { text: string; color: s
   );
 }
 
-/** Chunky plank desk built from voxels; the finish comes from your locker. */
+/** Chunky plank desk cut from faceted blocks; the finish comes from your locker. */
 function DeskBody({ theme, wood }: { theme: ActTheme; wood: string }) {
   const boxes = useMemo<Box[]>(() => {
-    const U = 0.1; // 10 cm voxels
+    const U = 0.1; // 10 cm grid
     const w = DESK.w / U;
     const d = DESK.d / U;
     const top = DESK.top / U;
@@ -67,10 +67,10 @@ function Lamp({ theme }: { theme: ActTheme }) {
       [-2, 0, -2, 4, 1, 4, theme.deskTrim],
       [-0.5, 1, -0.5, 1, 8, 1, tint(theme.deskTrim, -0.1)],
       [-0.5, 8, -0.5, 6, 1, 1, tint(theme.deskTrim, -0.1)],
-      [3, 6, -2, 4, 3, 4, "#2fb36b"],
+      [3, 6, -2, 4, 3, 4, theme.id === 1 ? "#2f9e64" : theme.deskTrim],
       [3.5, 5.5, -1.5, 3, 0.5, 3, "#fff3c0"],
     ],
-    [theme.deskTrim],
+    [theme.deskTrim, theme.id],
   );
   return (
     <group position={[-1.35, DESK.top, -0.55]}>
@@ -121,7 +121,7 @@ function Terminal({ theme, leverageIndex }: { theme: ActTheme; leverageIndex: nu
   return (
     <group position={[1.3, DESK.top, -0.62]} rotation={[0, -0.55, 0]}>
       <Voxels boxes={boxes} unit={0.05} />
-      <mesh position={[0, 0.35, 0.177]}>
+      <mesh position={[0, 0.35, 0.192]}>
         <planeGeometry args={[0.42, 0.34]} />
         <meshBasicMaterial map={map} toneMapped={false} />
       </mesh>
