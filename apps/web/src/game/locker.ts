@@ -1,4 +1,4 @@
-import type { RunState } from "@degen/engine";
+import type { RunState, TraderId } from "@degen/engine";
 import { scoreRun } from "@degen/engine";
 
 /**
@@ -23,7 +23,7 @@ export const COSMETICS: CosmeticItem[] = [
   { id: "desk_oak", slot: "desk", name: "Honey Oak", color: "#b9773f", unlock: { kind: "free" } },
   { id: "desk_mint", slot: "desk", name: "Mint Lacquer", color: "#5fd0a5", unlock: { kind: "stat", stat: "fightsWon", atLeast: 3, label: "Win 3 fights" } },
   { id: "desk_walnut", slot: "desk", name: "Night Walnut", color: "#6a3f24", unlock: { kind: "stat", stat: "runs", atLeast: 3, label: "Play 3 runs" } },
-  { id: "desk_gold", slot: "desk", name: "Bull Run Gold", color: "#e8b53a", unlock: { kind: "stat", stat: "wins", atLeast: 1, label: "Beat the Great Bear" } },
+  { id: "desk_gold", slot: "desk", name: "Bull Run Gold", color: "#e8b53a", unlock: { kind: "stat", stat: "wins", atLeast: 1, label: "Win a full run (3 acts)" } },
   { id: "knob_red", slot: "knob", name: "Panic Red", color: "#e0402f", unlock: { kind: "free" } },
   { id: "knob_green", slot: "knob", name: "Green Candle", color: "#2fb36b", unlock: { kind: "stat", stat: "bestFloor", atLeast: 5, label: "Reach floor 5" } },
   { id: "knob_cyan", slot: "knob", name: "Dark Pool", color: "#2de2ff", unlock: { kind: "stat", stat: "leverageFinishes", atLeast: 5, label: "Finish fights at high leverage 5 times" } },
@@ -60,6 +60,8 @@ export interface RunRecord {
 
 export interface Profile {
   name: string;
+  /** Who you play as in Free Runs (Daily Runs are always The Bull). */
+  trader: TraderId;
   loadout: Loadout;
   stats: ProfileStats;
   history: RunRecord[];
@@ -85,12 +87,12 @@ export function loadProfile(): Profile {
     const raw = localStorage.getItem(KEY);
     if (raw) {
       const p = JSON.parse(raw) as Profile;
-      return { ...p, loadout: { ...DEFAULT_LOADOUT, ...p.loadout }, stats: { ...emptyStats(), ...p.stats } };
+      return { ...p, trader: p.trader ?? "bull", loadout: { ...DEFAULT_LOADOUT, ...p.loadout }, stats: { ...emptyStats(), ...p.stats } };
     }
   } catch {
     /* corrupted storage: start fresh */
   }
-  return { name: randomName(), loadout: { ...DEFAULT_LOADOUT }, stats: emptyStats(), history: [], seenIntro: false };
+  return { name: randomName(), trader: "bull", loadout: { ...DEFAULT_LOADOUT }, stats: emptyStats(), history: [], seenIntro: false };
 }
 
 export function saveProfile(p: Profile): void {

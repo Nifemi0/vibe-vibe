@@ -1,6 +1,6 @@
 import { clone } from "./clone.js";
 import { cardStats, getCard } from "./content/cards.js";
-import { getEnemy } from "./content/enemies.js";
+import { getEnemy, MAX_ENEMIES } from "./content/enemies.js";
 import { nextFloat, nextInt, pick, seedRng, shuffle } from "./rng.js";
 import type {
   CardInstance,
@@ -63,16 +63,19 @@ export function startCombat(
   // Enemy HP comes from the shared seed, so every daily player meets the same enemies.
   let rng = seedRng(run.config.seed, `combat:${run.act}:${nodeId}`);
   const mods = run.config.modifiers;
+  const asc = run.config.ascension;
   const enemies: EnemyState[] = enemyIds.map((defId, i) => {
     const def = getEnemy(defId);
-    const hp = nextInt(rng, def.hp[0], def.hp[1]);
+    const hp = scaledHp(def.kind, nextInt(rng, def.hp[0], def.hp[1]), asc);
+    let strength = def.kind === "elite" && mods.sectorsUp.length > 0 ? 2 : 0;
+    if (def.kind === "elite" && asc >= 3) strength += 1;
     return {
       uid: i + 1,
       defId,
       hp,
       maxHp: hp,
       block: 0,
-      strength: def.kind === "elite" && mods.sectorsUp.length > 0 ? 2 : 0,
+      strength,
       patternIndex: 0,
       phase2: false,
       intent: { move: "none" },
@@ -80,6 +83,16 @@ export function startCombat(
       fled: false,
     };
   });
+  // The Rug Lord picks which relic to take from the shared seed too.
+  const spawns = new Set(enemyIds.flatMap((id) => getEnemy(id).onSpawn ?? []));
+  let stolenRelic: string | null = null;
+  if (spawns.has("stealRelic")) {
+    const candidates = run.relics.filter((r) => r !== "circuit_fuse" || run.relics.length === 1);
+    if (candidates.length > 0) {
+      stolenRelic = pick(rng, candidates);
+      run.relics = run.relics.filter((r) => r !== stolenRelic);
+    }
+  }
 
   // In a sealed run the shuffle and everything after it use server entropy.
   if (entropy) rng = seedRng(entropy, `combat:${run.act}:${nodeId}`);
@@ -89,7 +102,7 @@ export function startCombat(
     rng,
     turn: 0,
     hype: 0,
-    hedge: hasRelic(run, "deep_pockets") ? 10 : 0,
+    hedge: (hasRelic(run, "deep_pockets") ? 10 : 0) + (hasRelic(run, "whale_wallet") ? 10 : 0),
     retainHedge: 0,
     leverageIndex: 0,
     leverageShiftedThisTurn: false,
@@ -103,12 +116,21 @@ export function startCombat(
     nextPositionId: 1,
     enemies,
     statuses: { fomo: 0, panic: 0, diamondHands: 0 },
-    powers: { diamondHands: false, compoundInterest: false, copyTrader: false },
+    powers: { diamondHands: false, compoundInterest: false, copyTrader: false, algoTrading: false, iceberg: false },
     cardsPlayed: 0,
     firstLongOpened: false,
     firstPositionOpened: false,
     bearMarket: false,
     cashStolen: 0,
+    playedThisTurn: 0,
+    hypeDrain: 0,
+    rateHike: 0,
+    marginSpiral: false,
+    wild: spawns.has("wildMarket"),
+    stolenRelic,
+    rerollAvailable: hasRelic(run, "lucky_dice"),
+    theftBlocked: false,
+    fuseUsed: false,
   };
   run.combat = c;
 
@@ -120,6 +142,12 @@ export function startCombat(
   startPlayerTurn(run);
 }
 
+/** Enemy health after Ascension (A2 normals, A3 elites, A8 bosses: +10%). */
+export function scaledHp(kind: EnemyDef["kind"], hp: number, ascension: number): number {
+  const up = (kind === "normal" && ascension >= 2) || (kind === "elite" && ascension >= 3) || (kind === "boss" && ascension >= 8);
+  return up ? Math.round(hp * 1.1) : hp;
+}
+
 // ---------------------------------------------------------------------------
 // Turn flow
 // ---------------------------------------------------------------------------
@@ -129,12 +157,15 @@ function startPlayerTurn(run: RunState): void {
   c.turn += 1;
   run.stats.turns += 1;
   if (c.turn > 1) {
-    c.hedge = Math.floor(c.hedge * c.retainHedge);
+    c.hedge = Math.floor(c.hedge * Math.max(c.retainHedge, c.powers.iceberg ? 0.5 : 0));
     c.retainHedge = 0;
     for (const p of c.positions) {
       if (p.kind === "long") {
         if (c.bearMarket) p.value = Math.max(0, p.value - BEAR_MARKET_SHRINK);
-        else p.value += c.powers.compoundInterest ? Math.floor(p.growthPerTurn * 1.5) : p.growthPerTurn;
+        else {
+          const growth = c.powers.compoundInterest ? Math.floor(p.growthPerTurn * 1.5) : p.growthPerTurn;
+          p.value += Math.max(0, growth - c.rateHike);
+        }
       } else {
         p.value += p.growthPerTurn;
       }
@@ -142,7 +173,10 @@ function startPlayerTurn(run: RunState): void {
     c.statuses.fomo = Math.max(0, c.statuses.fomo - 1);
     c.statuses.diamondHands = Math.max(0, c.statuses.diamondHands - 1);
   }
-  c.hype = BASE_HYPE + (c.turn === 1 && hasRelic(run, "energy_drink") ? 1 : 0);
+  if (c.marginSpiral) forceLeverageUp(run);
+  c.hype = Math.max(0, BASE_HYPE + (c.turn === 1 && hasRelic(run, "energy_drink") ? 1 : 0) - c.hypeDrain);
+  c.hypeDrain = 0;
+  c.playedThisTurn = 0;
   c.leverageShiftedThisTurn = false;
   const draws = Math.max(0, HAND_SIZE - c.statuses.panic);
   c.statuses.panic = 0;
@@ -157,14 +191,34 @@ function chooseIntent(run: RunState, e: EnemyState): Intent {
   let moveName = pattern[e.patternIndex % pattern.length]!;
   e.patternIndex += 1;
   // Volatility makes enemies less predictable (never for a scripted flee).
-  const chance = { calm: 0, choppy: 0.15, wild: 0.35 }[run.config.modifiers.volatility];
+  const chance = { calm: 0, choppy: 0.15, wild: 0.35 }[c.wild ? "wild" : run.config.modifiers.volatility];
   if (def.moves[moveName]?.flee === undefined && nextFloat(c.rng) < chance) {
     const options = pattern.filter((m) => def.moves[m]?.flee === undefined);
     moveName = pick(c.rng, options);
   }
-  const intent = def.moves[moveName];
-  if (!intent) throw new Error(`Enemy ${def.id} has no move ${moveName}`);
-  return clone(intent);
+  return intentFor(c, def, moveName);
+}
+
+function intentFor(c: CombatState, def: EnemyDef, moveName: string): Intent {
+  const move = def.moves[moveName];
+  if (!move) throw new Error(`Enemy ${def.id} has no move ${moveName}`);
+  const intent = clone(move);
+  // A summon with no free seat at the table is dropped, so the intent shows what will happen.
+  if (intent.summon && aliveEnemies(c).length >= MAX_ENEMIES) delete intent.summon;
+  return intent;
+}
+
+/** Lucky Dice: swap one enemy's intent for a different move from its pattern. */
+export function rerollIntent(run: RunState, targetUid: number): void {
+  const c = run.combat!;
+  if (!c.rerollAvailable) fail("No re-roll left this fight");
+  const e = aliveEnemies(c).find((x) => x.uid === targetUid) ?? fail(`Enemy ${targetUid} is not a valid target`);
+  const def = getEnemy(e.defId);
+  const pattern = e.phase2 && def.phase2Pattern ? def.phase2Pattern : def.pattern;
+  const options = [...new Set(pattern)].filter((m) => m !== e.intent.move && def.moves[m]?.flee === undefined);
+  if (options.length === 0) fail(`${def.name} has nothing else to do`);
+  e.intent = intentFor(c, def, pick(c.rng, options));
+  c.rerollAvailable = false;
 }
 
 /** The move an enemy will use after the current one, ignoring volatility (Insider Tip). */
@@ -204,8 +258,9 @@ export function shiftLeverage(run: RunState, dir: "up" | "down"): void {
 export function endTurn(run: RunState, entropy: string | null = null): void {
   const c = run.combat!;
   for (const uid of c.hand) {
-    const penalty = getCard(findCard(run, uid).id).heldPenalty ?? 0;
-    if (penalty > 0) loseCapital(run, penalty);
+    const def = getCard(findCard(run, uid).id);
+    if ((def.heldPenalty ?? 0) > 0) loseCapital(run, def.heldPenalty!);
+    if (def.heldLeverageUp) forceLeverageUp(run);
   }
   c.discard.push(...c.hand);
   c.hand = [];
@@ -230,26 +285,77 @@ function enemyAct(run: RunState, e: EnemyState): void {
   const it = e.intent;
   e.block = 0;
   if (it.flee) {
-    const stolen = Math.min(run.cash, it.flee.stealCash);
-    run.cash -= stolen;
-    c.cashStolen += stolen;
+    stealCash(run, it.flee.stealCash);
     e.alive = false;
     e.fled = true;
     return;
   }
+  const def = getEnemy(e.defId);
   if (it.rug) c.hedge = 0;
   if (it.strength) e.strength += it.strength;
   if (it.block) e.block += it.block;
-  if (it.leverageUp) c.leverageIndex = Math.min(LEVERAGE_STEPS.length - 1, c.leverageIndex + 1);
+  if (it.heal) e.hp = Math.min(e.maxHp, e.hp + it.heal);
+  if (it.shieldAllies) for (const o of aliveEnemies(c)) if (o !== e) o.block += it.shieldAllies;
+  if (it.rallyAllies) for (const o of aliveEnemies(c)) o.strength += it.rallyAllies;
+  if (it.leverageUp) forceLeverageUp(run);
   if (it.liquidate) liquidate(run);
+  if (it.rateHike) c.rateHike += it.rateHike;
+  if (it.swan) swanEvent(run);
+  if (it.stealCash) stealCash(run, it.stealCash);
   if (it.attack) {
+    const bossMult = def.kind === "boss" && run.config.ascension >= 13 ? 1.1 : 1;
     for (let i = 0; i < it.attack.times; i++) {
-      takeHit(run, Math.max(0, it.attack.damage + e.strength));
+      takeHit(run, Math.max(0, it.attack.damage + e.strength), bossMult);
       if (run.capital <= 0) return;
     }
   }
-  if (it.addJunk) for (let i = 0; i < it.addJunk.count; i++) addTempCard(run, it.addJunk.card);
+  if (it.addJunk) {
+    const n = it.addJunk.count + (run.config.ascension >= 12 ? 1 : 0);
+    for (let i = 0; i < n; i++) addTempCard(run, it.addJunk.card);
+  }
   if (it.panic) c.statuses.panic += it.panic;
+  if (it.drainHype) c.hypeDrain += it.drainHype;
+  if (it.summon) summon(run, it.summon);
+}
+
+function stealCash(run: RunState, amount: number): void {
+  const c = run.combat!;
+  if (hasRelic(run, "cold_wallet") && !c.theftBlocked) {
+    c.theftBlocked = true;
+    return;
+  }
+  const stolen = Math.min(run.cash, amount);
+  run.cash -= stolen;
+  c.cashStolen += stolen;
+}
+
+/** Enemies pushing your leverage up (Margin Buffer stops them). */
+function forceLeverageUp(run: RunState): void {
+  const c = run.combat!;
+  if (hasRelic(run, "margin_buffer")) return;
+  c.leverageIndex = Math.min(LEVERAGE_STEPS.length - 1, c.leverageIndex + 1);
+}
+
+/** Black Swan: every open position doubles, or every one is wiped. */
+function swanEvent(run: RunState): void {
+  const c = run.combat!;
+  if (c.positions.length === 0) return;
+  if (nextFloat(c.rng) < 0.5) for (const p of c.positions) p.value *= 2;
+  else if (!(c.powers.diamondHands || c.statuses.diamondHands > 0)) c.positions = c.positions.filter((p) => p.protected);
+}
+
+function summon(run: RunState, defId: string): void {
+  const c = run.combat!;
+  if (aliveEnemies(c).length >= MAX_ENEMIES) return;
+  const def = getEnemy(defId);
+  const hp = scaledHp(def.kind, nextInt(c.rng, def.hp[0], def.hp[1]), run.config.ascension);
+  const uid = Math.max(...c.enemies.map((x) => x.uid)) + 1;
+  const e: EnemyState = {
+    uid, defId, hp, maxHp: hp, block: 0, strength: 0, patternIndex: 0, phase2: false,
+    intent: { move: "none" }, alive: true, fled: false,
+  };
+  e.intent = chooseIntent(run, e);
+  c.enemies.push(e);
 }
 
 function liquidate(run: RunState): void {
@@ -261,16 +367,20 @@ function liquidate(run: RunState): void {
   c.positions = c.positions.filter((p) => p.protected);
 }
 
-function takeHit(run: RunState, raw: number): void {
+function takeHit(run: RunState, raw: number, mult = 1): void {
   const c = run.combat!;
-  let dmg = raw * leverage(c);
+  let dmg = raw * leverage(c) * mult;
   if (c.statuses.fomo > 0) dmg *= 1.25;
   if (run.config.ascension >= 4) dmg *= 1.1;
   dmg = Math.floor(dmg);
   if (hasRelic(run, "stop_loss") && leverage(c) === 5) dmg = Math.min(dmg, 20);
   const absorbed = Math.min(c.hedge, dmg);
   c.hedge -= absorbed;
-  const through = dmg - absorbed;
+  let through = dmg - absorbed;
+  if (through >= run.capital && hasRelic(run, "circuit_fuse") && !c.fuseUsed) {
+    c.fuseUsed = true;
+    through = run.capital - 1;
+  }
   if (through > 0) {
     loseCapital(run, through);
     const growth = SHORT_GROWTH_ON_HIT + (run.config.modifiers.sectorsDown.length > 0 ? 1 : 0);
@@ -296,16 +406,30 @@ function dealDamage(run: RunState, e: EnemyState, base: number): void {
   const dealt = Math.min(e.hp, through);
   e.hp -= dealt;
   run.stats.damageDealt += dealt;
+  const def = getEnemy(e.defId);
   if (e.hp <= 0) {
     e.alive = false;
+    if (def.holdsRelic) returnStolenRelic(run);
     return;
   }
-  const def = getEnemy(e.defId);
   if (def.phase2Pattern && !e.phase2 && e.hp * 2 <= e.maxHp) {
     e.phase2 = true;
     e.patternIndex = 0;
-    c.bearMarket = true;
+    if (def.phase2Effect === "bearMarket") c.bearMarket = true;
+    if (def.phase2Effect === "marginSpiral") c.marginSpiral = true;
+    if (def.kind === "boss" && run.config.ascension >= 15) {
+      e.strength += 3;
+      e.block += 20;
+    }
   }
+}
+
+/** Give back the relic the Rug Lord took (its Liquidity Pool died, or the fight ended). */
+export function returnStolenRelic(run: RunState): void {
+  const c = run.combat;
+  if (!c?.stolenRelic) return;
+  run.relics.push(c.stolenRelic);
+  c.stolenRelic = null;
 }
 
 function aliveEnemies(c: CombatState): EnemyState[] {
@@ -369,6 +493,9 @@ function validate(run: RunState, effects: Effect[], ctx: PlayContext): void {
   const closes = effects.some((e) => e.op === "closePosition" || e.op === "closeAll" || e.op === "rollOver");
   if (closes) {
     if (c.positions.length === 0) fail("No open position to close");
+    for (const e of effects) {
+      if (e.op === "closeAll" && e.kind && !c.positions.some((p) => p.kind === e.kind)) fail(`No open ${e.kind} to close`);
+    }
     if (ctx.positionId !== undefined && !c.positions.some((p) => p.id === ctx.positionId)) {
       fail(`No open position ${ctx.positionId}`);
     }
@@ -403,6 +530,7 @@ export function playCard(run: RunState, uid: number, targetUid: number | undefin
   c.hype -= cost;
   c.hand.splice(handIdx, 1);
   c.cardsPlayed += 1;
+  c.playedThisTurn += 1;
   run.stats.cardsPlayed += 1;
   resolveEffects(run, def, effects, ctx);
   if (c.powers.copyTrader && def.type !== "play" && c.cardsPlayed % 3 === 0 && !combatOutcome(run)) {
@@ -414,6 +542,8 @@ export function playCard(run: RunState, uid: number, targetUid: number | undefin
       if (!(err instanceof EngineError)) throw err;
     }
   }
+
+  if (c.powers.algoTrading && cost === 0 && def.type !== "junk" && !combatOutcome(run)) drawCards(run, 1);
 
   if (effects.some((fx) => fx.op === "power")) {
     c.exhausted.push(uid); // powers leave the deck for the rest of the fight
@@ -470,7 +600,27 @@ function resolveEffects(run: RunState, def: ReturnType<typeof getCard>, effects:
         break;
       }
       case "openShort":
-        openPosition(run, "short", fx.value, fx.growthPerTurn, true);
+        openPosition(run, "short", fx.value + (hasRelic(run, "whale_wallet") ? 2 : 0), fx.growthPerTurn, true);
+        break;
+      case "addToShorts":
+        for (const p of c.positions) if (p.kind === "short") p.value += fx.amount;
+        break;
+      case "loseLongs":
+        c.positions = c.positions.filter((p) => p.kind !== "long");
+        break;
+      case "damageFromHedge": {
+        const dmg = Math.floor(c.hedge * fx.share);
+        if (dmg > 0) dealDamage(run, target, dmg);
+        break;
+      }
+      case "damagePerCardPlayed":
+        dealDamage(run, target, fx.amount * c.playedThisTurn);
+        break;
+      case "setLeverage":
+        c.leverageIndex = Math.max(0, Math.min(LEVERAGE_STEPS.length - 1, fx.index));
+        break;
+      case "coinFlip":
+        resolveEffects(run, def, nextFloat(c.rng) < 0.5 ? fx.heads : fx.tails, ctx);
         break;
       case "addToLongs":
         for (const p of c.positions) if (p.kind === "long") p.value += fx.amount;
@@ -484,8 +634,9 @@ function resolveEffects(run: RunState, def: ReturnType<typeof getCard>, effects:
         break;
       }
       case "closeAll": {
-        const total = c.positions.reduce((s, p) => s + p.value, 0);
-        c.positions = [];
+        const closing = c.positions.filter((p) => !fx.kind || p.kind === fx.kind);
+        const total = closing.reduce((s, p) => s + p.value, 0);
+        c.positions = c.positions.filter((p) => !closing.includes(p));
         const dmg = Math.floor(total * fx.share);
         if (dmg > 0) dealDamage(run, target, dmg);
         break;
@@ -528,6 +679,7 @@ function resolveEffects(run: RunState, def: ReturnType<typeof getCard>, effects:
           c.hedge += fx.hedgeEach;
           exhaustCard(run, uid);
         }
+        if (fx.damageEach && junk.length > 0) dealDamage(run, target, fx.damageEach * junk.length);
         break;
       }
       case "shiftLeverage": {

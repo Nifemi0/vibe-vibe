@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { botAction, findCard, isSealed, seedRng, summarize, type Action, type RunConfig } from "@degen/engine";
+import { botAction, ENEMIES, findCard, isSealed, seedRng, summarize, TRADER_IDS, type Action, type RunConfig, type TraderId } from "@degen/engine";
 import { useGame } from "@/game/useGame";
 import { cardView } from "@/game/describe";
 import { Arena } from "@/scene/Arena";
@@ -24,7 +24,9 @@ export type Submission =
   | { state: "rejected" | "error"; message: string };
 
 interface Pending {
+  /** -1 while aiming Lucky Dice at an enemy. */
   uid: number;
+  reroll?: boolean;
   needEnemy: boolean;
   needPosition: boolean;
   positionId?: number;
@@ -33,6 +35,16 @@ interface Pending {
 function readActOverride(): number | null {
   const v = Number(new URLSearchParams(window.location.search).get("act"));
   return v === 1 || v === 2 || v === 3 ? v : null;
+}
+
+/** `?fight=rug_lord,liquidity_pool[&trader=degen&asc=5]`: jump straight into one practice fight. */
+function readPractice(): { fight: string[]; config: Partial<RunConfig> } | null {
+  const q = new URLSearchParams(window.location.search);
+  const ids = (q.get("fight") ?? "").split(",").filter((id) => id in ENEMIES);
+  if (ids.length === 0) return null;
+  const trader = (TRADER_IDS as string[]).includes(q.get("trader") ?? "") ? (q.get("trader") as TraderId) : "bull";
+  const ascension = Math.min(15, Math.max(0, Number(q.get("asc") ?? 0) || 0));
+  return { fight: ids, config: { trader, ascension } };
 }
 
 export function Game() {
@@ -46,12 +58,20 @@ export function Game() {
     setProfileState(p);
     saveProfile(p);
   }, []);
-  // ?seed=… skips the lobby and drops you straight into a run.
+  // ?seed=… skips the lobby and drops you straight into a run; ?fight=… into one fight.
   const [screen, setScreen] = useState<"lobby" | "run">(() => {
     const q = new URLSearchParams(window.location.search);
-    return q.has("seed") ? "run" : "lobby";
+    return q.has("seed") || q.has("fight") ? "run" : "lobby";
   });
   const recorded = useRef<string | null>(null);
+  // Practice fights start a beat after mount, once the 3D scene is up (labels mount inside it).
+  useEffect(() => {
+    const practice = readPractice();
+    if (!practice) return;
+    const t = setTimeout(() => game.newRun({ ...game.state.run.config, ...practice.config }, { fight: practice.fight }), 400);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // --- Wallet sign-in and server-verified runs ---------------------------------
   const [auth, setAuth] = useState<Auth | null>(() => (apiEnabled ? loadAuth() : null));
@@ -151,7 +171,7 @@ export function Game() {
       if (auth && apiEnabled) {
         setBusy(true);
         try {
-          const input = cfg.mode === "daily" ? ({ mode: "daily" } as const) : ({ mode: "free", ascension: cfg.ascension } as const);
+          const input = cfg.mode === "daily" ? ({ mode: "daily" } as const) : ({ mode: "free", ascension: cfg.ascension, trader: cfg.trader } as const);
           const { run: sr, actions } = await startServerRun(auth.token, input);
           serverRun.current = { id: sr.id, token: auth.token };
           const token = auth.token;
@@ -239,10 +259,23 @@ export function Game() {
   const pickEnemy = useCallback(
     (uid: number) => {
       if (!pending?.needEnemy || pending.needPosition) return;
+      if (pending.reroll) {
+        act({ type: "reroll_intent", target: uid });
+        setPending(null);
+        audio.play("deal");
+        return;
+      }
       play(pending.uid, uid, pending.positionId);
     },
-    [pending, play],
+    [pending, play, act],
   );
+
+  /** Lucky Dice: with one enemy it rolls at once; otherwise aim it like a card. */
+  const startReroll = useCallback(() => {
+    const alive = run.combat?.enemies.filter((e) => e.alive) ?? [];
+    if (alive.length === 1) act({ type: "reroll_intent", target: alive[0]!.uid });
+    else setPending({ uid: -1, reroll: true, needEnemy: true, needPosition: false });
+  }, [run.combat, act]);
 
   const shiftLeverage = useCallback((dir: "up" | "down") => act({ type: "shift_leverage", dir }), [act]);
   const endTurn = useCallback(() => act({ type: "end_turn" }), [act]);
@@ -271,6 +304,7 @@ export function Game() {
 
   const prompt = useMemo(() => {
     if (!pending) return null;
+    if (pending.reroll) return "Pick an enemy to re-roll its intent";
     if (pending.needPosition) return "Pick a position on the projector to close";
     if (pending.needEnemy) return "Pick a target across the desk";
     return null;
@@ -283,6 +317,8 @@ export function Game() {
       <Arena
         theme={theme}
         combat={combat}
+        relics={run.relics}
+        trader={screen === "lobby" ? profile.trader : run.config.trader}
         fx={state.fx}
         pixelated={pixelated}
         lobby={screen === "lobby"}
@@ -322,6 +358,7 @@ export function Game() {
               onEndTurn={endTurn}
               onCancel={() => setPending(null)}
               onLeverage={shiftLeverage}
+              onReroll={startReroll}
             />
           )}
           {run.phase !== "combat" && <PhaseScreen game={game} submission={submission} onRetry={() => {

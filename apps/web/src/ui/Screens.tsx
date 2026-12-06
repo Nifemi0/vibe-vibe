@@ -3,6 +3,7 @@ import {
   canUpgrade,
   EVENTS,
   getRelic,
+  getTrader,
   summarize,
   type MapNode,
   type RunState,
@@ -89,6 +90,8 @@ function SubmissionLine({ s }: { s: Submission }) {
   }
 }
 
+const ACT_NAMES: Record<number, string> = { 1: "The Trading Floor", 2: "The Dark Pool", 3: "The Liquidation Core" };
+
 export function PhaseScreen({ game, submission, onRetry, onLobby }: { game: Game; submission: Submission; onRetry: () => void; onLobby: () => void }) {
   const { state, act } = game;
   const run = state.run;
@@ -96,7 +99,7 @@ export function PhaseScreen({ game, submission, onRetry, onLobby }: { game: Game
   switch (run.phase) {
     case "bonus":
       return (
-        <Panel title="Opening bell" subtitle="The Bull takes a seat. Pick a starting edge.">
+        <Panel title="Opening bell" subtitle={`${getTrader(run.config.trader).name} takes a seat. Pick a starting edge.`}>
           <div className="choices">
             {run.bonusOptions.map((id, i) => (
               <button key={id} type="button" className="choice" onClick={() => act({ type: "pick_bonus", index: i })}>
@@ -118,7 +121,11 @@ export function PhaseScreen({ game, submission, onRetry, onLobby }: { game: Game
     case "reward": {
       const r = run.reward!;
       return (
-        <Panel title={r.fromBoss ? "Boss down" : "Position closed in profit"} subtitle={`+${r.cash} Cash${r.relic ? ` · Relic: ${getRelic(r.relic).name}` : ""}`} wide>
+        <Panel
+          title={r.fromBoss ? (run.act < run.config.acts ? `Act ${run.act} cleared` : "Boss down") : "Position closed in profit"}
+          subtitle={`+${r.cash} Cash${r.relic ? ` · Relic: ${getRelic(r.relic).name}` : ""}${r.fromBoss && run.act < run.config.acts ? ` · Next: ${ACT_NAMES[run.act + 1]} (you heal ${run.config.ascension >= 5 ? "a quarter" : "half"} of your missing Capital)` : ""}`}
+          wide
+        >
           {r.relic && <div className="relic-get">{getRelic(r.relic).text}</div>}
           {r.cardChoices.length > 0 && <div className="panel-sub">Add a card to your deck:</div>}
           <div className="card-row">
@@ -214,7 +221,10 @@ export function PhaseScreen({ game, submission, onRetry, onLobby }: { game: Game
       const s = summarize(run);
       const won = run.phase === "victory";
       return (
-        <Panel title={won ? "Closed the act in profit" : "Margin called"} subtitle={won ? "The Great Bear is down." : "Your Capital hit zero."}>
+        <Panel
+          title={won ? "Out of the crash, in profit" : "Margin called"}
+          subtitle={won ? `All ${run.config.acts} acts cleared${run.config.ascension ? ` at Ascension ${run.config.ascension}` : ""}.` : `Your Capital hit zero in ${ACT_NAMES[run.act]}.`}
+        >
           <div className="summary">
             <div>
               Score <b>{s.score}</b>

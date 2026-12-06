@@ -91,9 +91,11 @@ function EnemyFigure({
   fx,
   pickable,
   onPick,
+  relics,
 }: {
   e: EnemyState;
   x: number;
+  relics: readonly string[];
   combat: CombatState;
   fx: Fx[];
   pickable: boolean;
@@ -188,7 +190,8 @@ function EnemyFigure({
     },
   };
 
-  const headY = ch.top * scale;
+  // Tall bosses (hats, crowns) would push the name plate off screen; keep it in view.
+  const headY = Math.min(ch.top * scale, 1.72);
   const pct = Math.max(0, e.hp / e.maxHp);
   const sinceHitMs = lastHit ? performance.now() - lastHit.at : 1e9;
 
@@ -212,7 +215,7 @@ function EnemyFigure({
         <Html position={[0, headY + 0.22, 0]} center zIndexRange={[20, 10]} style={{ pointerEvents: "none" }}>
           <div className={`plate ${pickable ? "plate-pick" : ""}`}>
             <div className="plate-intent">
-              {intentLabel(combat, e).map((p, i) => (
+              {intentLabel(combat, e, relics).map((p, i) => (
                 <span key={i} className={p.danger ? "intent danger" : "intent"} title={p.text}>
                   {p.icon} {p.text}
                 </span>
@@ -243,7 +246,9 @@ export function Enemies({
   fx,
   pickable,
   onPick,
+  relics = [],
 }: {
+  relics?: readonly string[];
   combat: CombatState | null;
   fx: Fx[];
   pickable: boolean;
@@ -251,11 +256,11 @@ export function Enemies({
 }) {
   if (!combat) return null;
   const n = combat.enemies.length;
-  const spread = n === 1 ? 0 : n === 2 ? 1.5 : 1.25;
+  const spread = n === 1 ? 0 : n === 2 ? 1.5 : n === 3 ? 1.25 : 1.05;
   return (
     <group>
       {combat.enemies.map((e, i) => (
-        <EnemyFigure key={e.uid} e={e} x={(i - (n - 1) / 2) * spread} combat={combat} fx={fx} pickable={pickable} onPick={onPick} />
+        <EnemyFigure key={e.uid} e={e} relics={relics} x={(i - (n - 1) / 2) * spread} combat={combat} fx={fx} pickable={pickable} onPick={onPick} />
       ))}
     </group>
   );

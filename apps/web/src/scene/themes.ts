@@ -1,6 +1,6 @@
 /**
- * One look per act, in the bright chunky voxel style. Only Act 1 has content in the engine
- * today; 2 and 3 can be previewed with ?act=2 / ?act=3.
+ * One look per act, in the bright chunky voxel style. The arena follows the run's act;
+ * ?act=2 / ?act=3 forces a look for previews.
  */
 export interface ActTheme {
   id: 1 | 2 | 3;

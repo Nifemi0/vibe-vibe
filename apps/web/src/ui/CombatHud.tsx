@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { LEVERAGE_STEPS, type CombatState, type RunState } from "@degen/engine";
-import { handViews, incomingDamage, type CardView } from "@/game/describe";
+import { findCard, getCard, LEVERAGE_STEPS, type CombatState, type RunState } from "@degen/engine";
+import { combatConditions, handViews, incomingDamage, intentHidden, type CardView } from "@/game/describe";
 import { audio } from "@/game/audio";
 import { Card } from "./Card";
 
@@ -75,7 +75,9 @@ export function CombatHud({
   onEndTurn,
   onCancel,
   onLeverage,
+  onReroll,
 }: {
+  onReroll: () => void;
   run: RunState;
   combat: CombatState;
   selected: number | null;
@@ -87,7 +89,12 @@ export function CombatHud({
 }) {
   const hand = handViews(run);
   const motion = useCardMotion(hand, combat.turn);
-  const incoming = combat.enemies.filter((e) => e.alive).reduce((s, e) => s + incomingDamage(combat, e), 0);
+  const visible = combat.enemies.filter((e) => e.alive && !intentHidden(run.relics, e));
+  const hiddenCount = combat.enemies.filter((e) => e.alive).length - visible.length;
+  const incoming = visible.reduce((s, e) => s + incomingDamage(combat, e), 0);
+  const conditions = combatConditions(run);
+  // The Quant's Backtest: the next three draws, face up.
+  const peek = run.relics.includes("backtest") ? combat.drawPile.slice(0, 3).map((uid) => getCard(findCard(run, uid).id).name) : null;
   const through = Math.max(0, incoming - combat.hedge);
   const lev = LEVERAGE_STEPS[combat.leverageIndex];
   const n = hand.length;
@@ -114,11 +121,16 @@ export function CombatHud({
         </div>
         <div className={`incoming ${through > 0 ? "danger" : ""}`}>
           Incoming {incoming}
+          {hiddenCount > 0 && " + ?"}
           {incoming > 0 && (through > 0 ? ` → ${through} through Hedge` : " (fully hedged)")}
         </div>
-        {(statuses.length > 0 || powers.length > 0 || combat.bearMarket) && (
+        {(statuses.length > 0 || powers.length > 0 || conditions.length > 0) && (
           <div className="stat-row">
-            {combat.bearMarket && <span className="chip danger">🐻 Bear market</span>}
+            {conditions.map((k) => (
+              <span key={k.text} className="chip danger" title={k.text}>
+                {k.icon} {k.text}
+              </span>
+            ))}
             {statuses.map(([k, v]) => (
               <span key={k} className="chip">
                 {k} {v}
@@ -132,6 +144,26 @@ export function CombatHud({
           </div>
         )}
       </div>
+
+      {(peek || combat.rerollAvailable) && (
+        <div className="trader-tools">
+          {peek && (
+            <div className="peek" title="Backtest: your next draws">
+              <span className="peek-label">📈 Next draws</span>
+              {peek.length === 0 ? <span className="peek-card">reshuffle</span> : peek.map((name, i) => (
+                <span key={i} className="peek-card">
+                  {name}
+                </span>
+              ))}
+            </div>
+          )}
+          {combat.rerollAvailable && (
+            <button type="button" className="reroll" onClick={onReroll} title="Lucky Dice: re-roll one enemy's intent (once per fight)">
+              🎲 Re-roll an intent
+            </button>
+          )}
+        </div>
+      )}
 
       {prompt && (
         <div className="prompt">

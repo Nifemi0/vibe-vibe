@@ -3,6 +3,7 @@ import {
   findCard,
   getCard,
   getEnemy,
+  getRelic,
   leverage,
   upcomingMove,
   type CardDef,
@@ -90,9 +91,15 @@ export function incomingDamage(c: CombatState, e: EnemyState, intent: Intent = e
   return Math.floor(per) * intent.attack.times;
 }
 
-export function intentLabel(c: CombatState, e: EnemyState): { icon: string; text: string; danger: boolean }[] {
+/** Dark Pool orders hide their intent unless you hold the Dark Pool Scanner. */
+export function intentHidden(relics: readonly string[], e: EnemyState): boolean {
+  return !!getEnemy(e.defId).hiddenIntent && !relics.includes("dark_pool_scanner");
+}
+
+export function intentLabel(c: CombatState, e: EnemyState, relics: readonly string[] = []): { icon: string; text: string; danger: boolean }[] {
   const it = e.intent;
   const parts: { icon: string; text: string; danger: boolean }[] = [];
+  if (intentHidden(relics, e)) return [{ icon: "❓", text: "Hidden order (Dark Pool)", danger: false }];
   if (it.flee) parts.push({ icon: "🏃", text: `Flee, steals ${it.flee.stealCash} Cash`, danger: false });
   if (it.rug) parts.push({ icon: "🧶", text: "Rug: wipes your Hedge", danger: true });
   if (it.liquidate) parts.push({ icon: "⚠", text: "Liquidate positions", danger: true });
@@ -106,12 +113,35 @@ export function intentLabel(c: CombatState, e: EnemyState): { icon: string; text
   if (it.strength) parts.push({ icon: "💪", text: `+${it.strength}`, danger: false });
   if (it.addJunk) parts.push({ icon: "🗑", text: `+${it.addJunk.count} ${it.addJunk.card}`, danger: false });
   if (it.panic) parts.push({ icon: "😱", text: `Panic ${it.panic}`, danger: false });
+  if (it.stealCash) parts.push({ icon: "💸", text: `Steals ${it.stealCash} Cash`, danger: false });
+  if (it.drainHype) parts.push({ icon: "🔋", text: `-${it.drainHype} Hype next turn`, danger: true });
+  if (it.heal) parts.push({ icon: "✚", text: `Heals ${it.heal}`, danger: false });
+  if (it.shieldAllies) parts.push({ icon: "🛡", text: `Shields allies ${it.shieldAllies}`, danger: false });
+  if (it.rallyAllies) parts.push({ icon: "📣", text: `All +${it.rallyAllies} Strength`, danger: false });
+  if (it.summon) parts.push({ icon: "➕", text: `Calls in a ${getEnemy(it.summon).name}`, danger: false });
+  if (it.rateHike) parts.push({ icon: "🏦", text: `Rate hike: Longs grow ${it.rateHike} slower`, danger: true });
+  if (it.swan) parts.push({ icon: "🦢", text: "Swan Event: positions double or vanish", danger: true });
   if (parts.length === 0) parts.push({ icon: "…", text: it.move, danger: false });
   return parts;
 }
 
 export function nextMoveName(run: RunState, e: EnemyState): string | null {
+  if (intentHidden(run.relics, e)) return null;
   return run.relics.includes("insider_tip") ? upcomingMove(e) : null;
+}
+
+/** Fight-wide conditions to show on the HUD. */
+export function combatConditions(run: RunState): { icon: string; text: string }[] {
+  const c = run.combat;
+  if (!c) return [];
+  const out: { icon: string; text: string }[] = [];
+  if (c.bearMarket) out.push({ icon: "🐻", text: "Bear Market: Longs shrink 3 a turn" });
+  if (c.marginSpiral) out.push({ icon: "🌀", text: "Margin Spiral: leverage rises every turn" });
+  if (c.rateHike > 0) out.push({ icon: "🏦", text: `Rates up: Longs grow ${c.rateHike} slower` });
+  if (c.wild) out.push({ icon: "🌪", text: "Wild market: enemies act unpredictably" });
+  if (c.stolenRelic) out.push({ icon: "🫳", text: `Rug Lord has your ${getRelic(c.stolenRelic).name}: pop the Liquidity Pool` });
+  if (c.hypeDrain > 0) out.push({ icon: "🔋", text: `-${c.hypeDrain} Hype next turn` });
+  return out;
 }
 
 export const ROOM_ICONS: Record<string, string> = {
