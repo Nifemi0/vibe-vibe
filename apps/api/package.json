@@ -24,5 +24,11 @@
   },
   "devDependencies": {
     "@types/pg": "^8.23.1"
+  },
+  "exports": {
+    "./app": "./src/app.ts",
+    "./config": "./src/config.ts",
+    "./pool": "./src/db/pool.ts",
+    "./prices": "./src/market/fromConfig.ts"
   }
 }
