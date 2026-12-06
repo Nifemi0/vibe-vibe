@@ -49,7 +49,7 @@ export interface ServerRun {
   ranked: boolean;
 }
 
-export function startServerRun(token: string, input: { mode: "daily" } | { mode: "free"; ascension: number }) {
+export function startServerRun(token: string, input: { mode: "daily" } | { mode: "free"; ascension: number; trader?: string }) {
   return call<{ run: ServerRun; resumed: boolean; actions: Action[] }>("POST", "/runs", token, input);
 }
 

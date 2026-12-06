@@ -37,8 +37,10 @@ Uses webpack (`--webpack`) rather than Turbopack, because the engine's `.js` imp
 ## URL flags
 
 - `?seed=abc` skip the lobby and start a specific run.
-- `?act=2` / `?act=3` preview the Dark Pool / Liquidation Core look (only Act 1 has content in the engine yet).
-- `?cast=1` lines up the whole Act 1 cast in the lobby, posing, for art review.
+- `?act=2` / `?act=3` force the Dark Pool / Liquidation Core look (the arena otherwise follows the run's act).
+- `?cast=1|2|3|traders` lines up an act's cast (or the four traders) in the lobby, posing, for art review.
+- `?fight=rug_lord,liquidity_pool` drops you straight into one practice fight in that enemy's act
+  (`&trader=quant|degen|whale`, `&asc=0..15`). Enemy ids are in `packages/engine/src/content/enemies.ts`.
 - `?quality=low|high` forces the render tier (phones and wallet in-app browsers default to low).
 - `?debug=1` exposes `window.__degen.botStep()` so automated play-tests can drive the engine's bot through the UI.
 

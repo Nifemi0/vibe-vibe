@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { RunConfig } from "@degen/engine";
+import { ascensionRules, getRelic, MAX_ASCENSION, TRADER_IDS, TRADERS, type RunConfig, type TraderId } from "@degen/engine";
 import { fetchDaily, fetchStandings, type Daily, type StandingRow } from "@/game/api";
 import { COSMETICS, isUnlocked, SEASON, tierFor, type Profile, type Slot } from "@/game/locker";
 import { freeRunConfig, newSeed } from "@/game/useGame";
@@ -116,13 +116,59 @@ function ProfileCard({ profile, onRename, wallet }: { profile: Profile; onRename
   );
 }
 
-function PlayCard({ daily, onPlay, ranked, busy }: { daily: Daily | null; onPlay: (cfg: RunConfig) => void; ranked: boolean; busy: boolean }) {
+const TRADER_ICONS: Record<TraderId, string> = { bull: "🐂", quant: "🤓", degen: "🎲", whale: "🐋" };
+
+function TraderPicker({ trader, onPick, locked }: { trader: TraderId; onPick: (t: TraderId) => void; locked: boolean }) {
+  const t = TRADERS[trader]!;
+  return (
+    <div className="traders">
+      <div className="trader-row">
+        {TRADER_IDS.map((id) => (
+          <button
+            key={id}
+            type="button"
+            className={`trader-btn ${(locked ? "bull" : trader) === id ? "on" : ""}`}
+            disabled={locked && id !== "bull"}
+            onClick={() => onPick(id)}
+            title={TRADERS[id]!.name}
+          >
+            <span className="trader-ico">{TRADER_ICONS[id]}</span>
+            <span className="trader-n">{TRADERS[id]!.name.replace("The ", "")}</span>
+          </button>
+        ))}
+      </div>
+      {!locked && (
+        <div className="trader-info">
+          <b>{t.name}</b> · {t.capital} Capital · {getRelic(t.startingRelic).name}
+          <div className="hint">{t.style} {getRelic(t.startingRelic).text}</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PlayCard({
+  daily,
+  onPlay,
+  ranked,
+  busy,
+  trader,
+  onTrader,
+}: {
+  daily: Daily | null;
+  onPlay: (cfg: RunConfig) => void;
+  ranked: boolean;
+  busy: boolean;
+  trader: TraderId;
+  onTrader: (t: TraderId) => void;
+}) {
   const [mode, setMode] = useState<"daily" | "free">("daily");
   const [asc, setAsc] = useState(0);
   const start = () => {
     if (mode === "daily" && daily) onPlay({ ...freeRunConfig(daily.seed), mode: "daily", modifiers: daily.modifiers });
-    else onPlay({ ...freeRunConfig(newSeed()), ascension: asc });
+    else onPlay({ ...freeRunConfig(newSeed()), ascension: asc, trader });
   };
+  const rules = ascensionRules(asc);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Enter" && !(e.target instanceof HTMLInputElement)) start();
@@ -137,7 +183,7 @@ function PlayCard({ daily, onPlay, ranked, busy }: { daily: Daily | null; onPlay
         <div className="mode-title">{mode === "daily" ? "DAILY MARKET" : "FREE RUN"}</div>
         <div className="mode-tags">
           <span className="pill">SOLO</span>
-          <span className="pill alt">ACT 1</span>
+          <span className="pill alt">3 ACTS</span>
           <span className={`pill ${ranked ? "live" : "muted"}`}>{ranked ? "RANKED" : "PRACTICE"}</span>
         </div>
       </div>
@@ -157,27 +203,39 @@ function PlayCard({ daily, onPlay, ranked, busy }: { daily: Daily | null; onPlay
           <div>
             <span className="k">Market</span> {m ? `${m.volatility}${m.sectorsUp.length ? ` · ${m.sectorsUp.join(", ")} up` : ""}${m.sectorsDown.length ? ` · ${m.sectorsDown.join(", ")} down` : ""}` : "…"}
           </div>
+          <TraderPicker trader={trader} onPick={onTrader} locked />
           <div className="hint">
             {!daily?.online
               ? "Offline practice seed. Connect the game server for the real daily board."
               : ranked
-                ? "Everyone plays the same dungeon today. One ranked attempt per day."
-                : "Everyone plays the same dungeon today. Sign in to rank your run."}
+                ? "Everyone plays the same dungeon today as The Bull. One ranked attempt per day."
+                : "Everyone plays the same dungeon today as The Bull. Sign in to rank your run."}
           </div>
         </div>
       ) : (
         <div className="mode-info">
+          <TraderPicker trader={trader} onPick={onTrader} locked={false} />
           <div className="asc">
             <span className="k">Ascension</span>
             <button type="button" onClick={() => setAsc((a) => Math.max(0, a - 1))}>
               −
             </button>
             <b>{asc}</b>
-            <button type="button" onClick={() => setAsc((a) => Math.min(10, a + 1))}>
+            <button type="button" onClick={() => setAsc((a) => Math.min(MAX_ASCENSION, a + 1))}>
               +
             </button>
           </div>
-          <div className="hint">Random seed. Higher ascension hits harder and heals less.</div>
+          {asc === 0 ? (
+            <div className="hint">Random seed. Each Ascension level adds a rule and keeps the ones below it.</div>
+          ) : (
+            <ul className="asc-rules">
+              {rules.map((r, i) => (
+                <li key={i} className={i === rules.length - 1 ? "new" : ""}>
+                  <b>A{i + 1}</b> {r}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
       <button type="button" className="play-btn" onClick={start} disabled={busy}>
@@ -358,10 +416,19 @@ export function Lobby({
         <>
           <ProfileCard profile={profile} wallet={wallet} onRename={(name) => onProfile({ ...profile, name })} />
           <div className="showcase-label">
-            <div className="sc-name">The Bull</div>
-            <div className="sc-sub">YOUR TRADER · 70 CAPITAL · LUCKY HORN</div>
+            <div className="sc-name">{TRADERS[profile.trader]!.name}</div>
+            <div className="sc-sub">
+              YOUR TRADER · {TRADERS[profile.trader]!.capital} CAPITAL · {getRelic(TRADERS[profile.trader]!.startingRelic).name.toUpperCase()}
+            </div>
           </div>
-          <PlayCard daily={daily} onPlay={onPlay} ranked={!!wallet.auth} busy={wallet.busy} />
+          <PlayCard
+            daily={daily}
+            onPlay={onPlay}
+            ranked={!!wallet.auth}
+            busy={wallet.busy}
+            trader={profile.trader}
+            onTrader={(t) => onProfile({ ...profile, trader: t })}
+          />
         </>
       )}
       {tab === "events" && <Events profile={profile} daily={daily} />}

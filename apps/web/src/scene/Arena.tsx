@@ -114,8 +114,8 @@ function Atmosphere({ theme, low }: { theme: ActTheme; low: boolean }) {
 }
 
 /** Your trader, standing across the desk in the lobby. */
-function Showcase() {
-  const ch = useMemo(() => character("bull"), []);
+function Showcase({ trader }: { trader: string }) {
+  const ch = useMemo(() => character(trader), [trader]);
   const root = useRef<THREE.Group>(null);
   const rig = useRef<RigRefs>({});
   const material = useRigMaterial();
@@ -137,13 +137,22 @@ function Showcase() {
   );
 }
 
-/** `?cast=1`: the whole Act 1 cast lined up behind the desk, posing (for art review). */
+/** `?cast=1|2|3|traders`: a cast lined up behind the desk, posing (for art review). */
+const CASTS: Record<string, string[]> = {
+  "1": ["bull", "bear_cub", "paper_hands", "panic_seller", "fud_spreader", "leverage_shark", "bull_trap", "great_bear"],
+  "2": ["shill_bot", "phisher", "front_runner", "pump_dumper", "rug_puller", "spoofer", "honeypot", "liquidity_pool", "rug_lord", "wash_trader"],
+  "3": ["margin_clerk", "liquidation_bot", "risk_officer", "hft_bot", "margin_engine", "bear_raider", "hedge_fund", "liquidator", "central_banker", "black_swan"],
+  traders: ["bull", "quant", "degen", "whale"],
+};
+
 function CastLineup() {
-  const ids = ["bull", "bear_cub", "paper_hands", "panic_seller", "fud_spreader", "leverage_shark", "bull_trap", "great_bear"];
+  const which = new URLSearchParams(window.location.search).get("cast") ?? "1";
+  const ids = CASTS[which] ?? CASTS["1"]!;
+  const gap = ids.length > 8 ? 0.82 : 0.95;
   return (
     <group position={[0, 0, -2.2]}>
       {ids.map((id, i) => (
-        <CastMember key={id} id={id} x={(i - (ids.length - 1) / 2) * 0.95} />
+        <CastMember key={id} id={id} x={(i - (ids.length - 1) / 2) * gap} />
       ))}
     </group>
   );
@@ -195,6 +204,8 @@ export interface ArenaProps {
   pixelated: boolean;
   lobby: boolean;
   loadout: Loadout;
+  relics: readonly string[];
+  trader: string;
   aimingEnemy: boolean;
   aimingPosition: boolean;
   onPickEnemy: (uid: number) => void;
@@ -238,7 +249,7 @@ export function Arena(props: ArenaProps) {
         onLeverage={props.onLeverage}
         onPickPosition={props.onPickPosition}
       />}
-      {lobby && castView ? <CastLineup /> : lobby ? <Showcase /> : <Enemies combat={combat} fx={fx} pickable={props.aimingEnemy} onPick={props.onPickEnemy} />}
+      {lobby && castView ? <CastLineup /> : lobby ? <Showcase trader={props.trader} /> : <Enemies combat={combat} relics={props.relics} fx={fx} pickable={props.aimingEnemy} onPick={props.onPickEnemy} />}
     </Canvas>
   );
 }

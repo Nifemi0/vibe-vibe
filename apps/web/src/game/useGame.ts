@@ -2,6 +2,13 @@ import { useCallback, useMemo, useReducer, useRef } from "react";
 import {
   applyAction,
   createRun,
+  generateMap,
+  getEnemy,
+  rewardPool,
+  seedRng,
+  pick,
+  startCombat,
+  startNodes,
   EngineError,
   findCard,
   needsEntropy,
@@ -50,7 +57,7 @@ export interface GameState {
 
 type Msg =
   | { type: "act"; action: Action }
-  | { type: "new"; config: RunConfig; log?: Action[] }
+  | { type: "new"; config: RunConfig; log?: Action[]; fight?: string[] }
   | { type: "clearError" }
   | { type: "error"; message: string }
   | { type: "syncing"; on: boolean };
@@ -71,12 +78,37 @@ export function newSeed(): string {
 }
 
 export function freeRunConfig(seed: string): RunConfig {
-  return { seed, mode: "free", trader: "bull", ascension: 0, modifiers: { ...NEUTRAL_MODIFIERS }, acts: 1 };
+  return { seed, mode: "free", trader: "bull", ascension: 0, modifiers: { ...NEUTRAL_MODIFIERS }, acts: 3 };
 }
 
-function init(config: RunConfig, log: Action[] = []): GameState {
-  // A resumed ranked run replays the moves the server already holds.
+/**
+ * Practice fight (`?fight=rug_lord,liquidity_pool`): drop straight into one encounter in its
+ * act, with a few reward cards per act already in the deck. Local and unranked; for previewing
+ * enemies and bosses without playing up to them.
+ */
+export function practiceFight(config: RunConfig, ids: string[]): RunState {
   const run = createRun(config);
+  const defs = ids.map(getEnemy);
+  const act = Math.max(...defs.map((d) => d.act));
+  const rng = seedRng(config.seed, "practice");
+  for (let i = 0; i < (act - 1) * 5 + 2; i++) {
+    run.deck.push({ uid: run.nextUid++, id: pick(rng, rewardPool(config.trader, i % 3 === 0 ? "uncommon" : "common")), upgraded: false });
+  }
+  run.bonusOptions = [];
+  run.act = act;
+  run.map = generateMap(config.seed, act, config.modifiers, config.ascension);
+  const node = startNodes(run.map)[0]!;
+  run.currentNode = node.id;
+  run.floor = 1;
+  run.phase = "combat";
+  const room = defs.some((d) => d.kind === "boss") ? "boss" : defs.some((d) => d.kind === "elite") ? "elite" : "fight";
+  startCombat(run, room, ids, node.id);
+  return run;
+}
+
+function init(config: RunConfig, log: Action[] = [], fight?: string[]): GameState {
+  // A resumed ranked run replays the moves the server already holds.
+  const run = fight ? practiceFight(config, fight) : createRun(config);
   for (const a of log) applyAction(run, a);
   return { run, log: [...log], error: null, fx: [], nextFxId: 1, lingerCombat: null, syncing: false };
 }
@@ -122,7 +154,7 @@ function diff(prev: RunState, next: RunState, action: Action): FxInput[] {
 function reducer(state: GameState, msg: Msg): GameState {
   switch (msg.type) {
     case "new":
-      return init(msg.config, msg.log);
+      return init(msg.config, msg.log, msg.fight);
     case "clearError":
       return { ...state, error: null };
     case "error":
@@ -214,13 +246,13 @@ export function useGame(initialSeed?: string) {
    * Start a run. With no config, a free run on a fresh random seed. A ranked run passes a
    * `sealer`, and `log` when it resumes moves the server already committed.
    */
-  const newRun = useCallback((config?: RunConfig, opts: { sealer?: Sealer; log?: Action[] } = {}) => {
+  const newRun = useCallback((config?: RunConfig, opts: { sealer?: Sealer; log?: Action[]; fight?: string[] } = {}) => {
     sealer.current = opts.sealer ?? null;
     committed.current = opts.log?.length ?? 0;
     busy.current = false;
-    const fresh = init(config ?? freeRunConfig(newSeed()), opts.log);
+    const fresh = init(config ?? freeRunConfig(newSeed()), opts.log, opts.fight);
     shadow.current = { run: fresh.run, log: fresh.log };
-    send({ type: "new", config: fresh.run.config, log: opts.log });
+    send({ type: "new", config: fresh.run.config, log: opts.log, fight: opts.fight });
   }, []);
   const clearError = useCallback(() => send({ type: "clearError" }), []);
   return useMemo(() => ({ state, act, newRun, clearError }), [state, act, newRun, clearError]);
