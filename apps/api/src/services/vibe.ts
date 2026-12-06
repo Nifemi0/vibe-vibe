@@ -32,7 +32,7 @@ export async function award(
   reason: string,
   ref: string | null,
   idempotencyKey: string,
-  /** When the award happened (defaults to the database clock). */
+  /** Stamp the entry with the app clock, so per-day caps count by the same clock that checks them. */
   at?: Date,
 ): Promise<boolean> {
   if (amount === 0) return false;
@@ -79,7 +79,6 @@ export async function awardRunVibe(q: Queryable, playerId: number, runId: string
     [playerId, day],
   );
   if ((counted.rows[0].n as number) >= VIBE_RULES.runsPerDay) return 0;
-  // Stamp the award with the same clock the daily cap counts by.
   const ok = await award(q, playerId, amount, "run", runId, `run:${runId}`, now);
   return ok ? amount : 0;
 }

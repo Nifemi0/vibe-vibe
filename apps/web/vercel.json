@@ -1,0 +1,6 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "installCommand": "cd ../.. && npm ci",
+  "buildCommand": "cd ../.. && if [ -n \"$DATABASE_URL\" ]; then npm run migrate -w @degen/api; fi && npm run build -w @degen/web"
+}
