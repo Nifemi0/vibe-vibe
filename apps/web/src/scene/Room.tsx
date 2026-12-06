@@ -4,6 +4,9 @@ import * as THREE from "three";
 import type { ActTheme } from "./themes";
 import { MONO } from "./labels";
 import { hash, tint, Voxels, type Box } from "./voxel";
+import { Facets } from "./lowpoly";
+import { character } from "./characters";
+import { poseRig, Rig, useRigMaterial, type RigRefs } from "./Enemies";
 
 const SYMBOLS = ["HOOD", "TSLA", "NVDA", "AAPL", "AMZN", "COIN", "MSTR", "PLTR", "META", "AMD", "ETH", "BTC", "SOL", "VIBE"];
 
@@ -118,72 +121,54 @@ function TickerBoard({
   );
 }
 
-/** Voxel traders bustling across the floor behind the opponent. */
-const SHIRTS = ["#2a4aa8", "#e0402f", "#2fb36b", "#ffcf3a", "#9a5ad2", "#ff8c2a", "#20a0c0"];
-function trader(i: number): Box[] {
-  const shirt = SHIRTS[i % SHIRTS.length]!;
-  const skin = ["#f2c9a0", "#c98b5a", "#8a5a34", "#f7dcc0"][i % 4]!;
-  const hair = ["#2a1a10", "#e8c547", "#5a3a20", "#111"][(i * 3) % 4]!;
-  return [
-    [-3, 0, -2, 2.5, 7, 3, "#2a2f3a"],
-    [0.5, 0, -2, 2.5, 7, 3, "#2a2f3a"],
-    [-3.5, 7, -2.5, 7, 8, 5, shirt],
-    [-5, 8, -1.5, 1.5, 6, 3, shirt],
-    [3.5, 8, -1.5, 1.5, 6, 3, shirt],
-    [-3, 15, -2.5, 6, 6, 5, skin],
-    [-3, 20, -2.5, 6, 1.5, 5, hair],
-    [-2, 17.5, 2.5, 1, 1, 0.4, "#111"],
-    [1, 17.5, 2.5, 1, 1, 0.4, "#111"],
-    // paper ticket in hand
-    [3.8, 10, 1.5, 2.5, 3, 0.3, "#ffffff"],
-  ];
+/** Traders from the cast hurrying across the floor behind the opponent. */
+const CROWD = ["quant", "degen", "panic_seller", "paper_hands", "whale", "quant", "degen", "panic_seller"];
+function Walker({ id, x0, z, speed, phase }: { id: string; x0: number; z: number; speed: number; phase: number }) {
+  const ch = useMemo(() => character(id), [id]);
+  const root = useRef<THREE.Group>(null);
+  const rig = useRef<RigRefs>({});
+  const material = useRigMaterial();
+  useFrame((state) => {
+    const t = state.clock.elapsedTime;
+    const g = root.current;
+    if (!g) return;
+    let x = x0 + t * speed;
+    x = ((((x + 8) % 16) + 16) % 16) - 8;
+    g.position.set(x, Math.abs(Math.sin(t * 7 + phase)) * 0.03, z);
+    g.rotation.y = speed > 0 ? Math.PI / 2 : -Math.PI / 2;
+    poseRig(rig.current, ch, t + phase, phase, { run: 0.6 });
+  });
+  return (
+    <group ref={root} scale={0.82}>
+      <Rig ch={ch} material={material} rig={rig} />
+    </group>
+  );
 }
 function Crowd() {
-  const group = useRef<THREE.Group>(null);
   const people = useMemo(
     () =>
-      Array.from({ length: 10 }, (_, i) => ({
-        x: -7 + i * 1.5 + hash(i, 1),
-        z: -4.2 - hash(i, 2) * 2,
-        speed: (0.5 + hash(i, 3) * 1.1) * (hash(i, 4) < 0.5 ? -1 : 1),
+      CROWD.map((id, i) => ({
+        id,
+        x0: -7 + i * 1.9 + hash(i, 1),
+        z: -4.4 - hash(i, 2) * 1.6,
+        speed: (0.5 + hash(i, 3) * 0.9) * (hash(i, 4) < 0.5 ? -1 : 1),
         phase: hash(i, 5) * 10,
-        boxes: trader(i),
       })),
     [],
   );
-  useFrame((state) => {
-    const t = state.clock.elapsedTime;
-    group.current?.children.forEach((child, i) => {
-      const p = people[i]!;
-      let x = p.x + t * p.speed;
-      x = ((((x + 8) % 16) + 16) % 16) - 8;
-      child.position.x = x;
-      child.position.y = Math.abs(Math.sin(t * 7 + p.phase)) * 0.06;
-      child.rotation.y = p.speed > 0 ? Math.PI / 2 : -Math.PI / 2;
-    });
-  });
   return (
-    <group ref={group}>
+    <group>
       {people.map((p, i) => (
-        <Voxels key={i} boxes={p.boxes} unit={0.075} position={[p.x, 0, p.z]} />
+        <Walker key={i} {...p} />
       ))}
     </group>
   );
 }
 
-/** Puffy voxel clouds drifting past the skylights. */
+/** Puffy low-poly clouds drifting past the windows. */
 function Clouds() {
   const group = useRef<THREE.Group>(null);
-  const clouds = useMemo(
-    () =>
-      Array.from({ length: 7 }, (_, i) => {
-        const boxes: Box[] = [];
-        const n = 3 + Math.floor(hash(i, 9) * 3);
-        for (let k = 0; k < n; k++) boxes.push([k * 4 - n * 2, hash(i, k) * 2, -2, 6, 3 + hash(k, i) * 2, 5, k % 2 ? "#ffffff" : "#f2f8ff"]);
-        return { boxes, x: -14 + i * 4.5, y: 6 + hash(i, 7) * 2.5, z: -10 - hash(i, 8) * 6, speed: 0.15 + hash(i, 6) * 0.2 };
-      }),
-    [],
-  );
+  const clouds = useMemo(() => Array.from({ length: 6 }, (_, i) => ({ x: -14 + i * 5.5, y: 6.5 + hash(i, 7) * 2.5, z: -14 - hash(i, 8) * 5, speed: 0.12 + hash(i, 6) * 0.15, n: 3 + Math.floor(hash(i, 9) * 3) })), []);
   useFrame((state) => {
     const t = state.clock.elapsedTime;
     group.current?.children.forEach((c, i) => {
@@ -194,28 +179,36 @@ function Clouds() {
   return (
     <group ref={group}>
       {clouds.map((c, i) => (
-        <Voxels key={i} boxes={c.boxes} unit={0.3} position={[c.x, c.y, c.z]} castShadow={false} receiveShadow={false} />
+        <Facets
+          key={i}
+          seed={i + 40}
+          position={[c.x, c.y, c.z]}
+          castShadow={false}
+          receiveShadow={false}
+          deps={[c.n]}
+          build={(s) => {
+            for (let k = 0; k < c.n; k++) s.ball([k * 0.9 - c.n * 0.45, hash(i, k) * 0.3, 0], [0.9 + hash(k, i) * 0.4, 0.55 + hash(k, i + 1) * 0.3, 0.7], k % 2 ? "#ffd8c8" : "#ffc4b4", { seg: 7, ring: 4, jit: 0.15 });
+          }}
+        />
       ))}
     </group>
   );
 }
 
-/** Potted voxel plants: office ficus with chunky leaves. */
+/** A potted office tree: a hex pot and stacked faceted cones. */
 function Plant({ position }: { position: [number, number, number] }) {
-  const boxes = useMemo<Box[]>(
-    () => [
-      [-3, 0, -3, 6, 5, 6, "#d9643a"],
-      [-3.5, 5, -3.5, 7, 1, 7, "#b8502c"],
-      [-0.5, 6, -0.5, 1, 6, 1, "#6a4a2a"],
-      [-4, 10, -3, 8, 4, 6, "#3fbf5f"],
-      [-3, 14, -2, 6, 3, 5, "#55d474"],
-      [-5, 8, -1, 3, 3, 3, "#2fa34f"],
-      [2, 9, -2, 3, 3, 3, "#2fa34f"],
-      [-1.5, 17, -1, 3, 2, 3, "#6fe08a"],
-    ],
-    [],
+  return (
+    <Facets
+      position={position}
+      seed={Math.round(position[0] * 10 + 100)}
+      deps={[]}
+      build={(s) => {
+        s.prism([0, 0.2, 0], 0.22, 0.4, 6, "#d6603f", { r2: 0.17 });
+        s.prism([0, 0.42, 0], 0.24, 0.05, 6, "#b8502c");
+        for (let t = 0; t < 4; t++) s.prism([0, 0.7 + t * 0.22, 0], 0.4 - t * 0.075, 0.44, 6, t % 2 ? "#4f9a63" : "#3b7f52", { r2: 0, rot: [0, t * 0.7, 0] });
+      }}
+    />
   );
-  return <Voxels boxes={boxes} unit={0.07} position={position} />;
 }
 
 /** Rain streaks sliding down a dark glass wall (Act 2). */
@@ -258,12 +251,15 @@ function Racks({ color }: { color: string }) {
   const rackXs = [-4.2, -3.2, 3.2, 4.2];
   return (
     <group>
-      {rackXs.map((x) => (
-        <mesh key={x} position={[x, 1.1, -3.2]}>
-          <boxGeometry args={[0.8, 2.2, 0.8]} />
-          <meshStandardMaterial color="#0b0f18" roughness={0.5} metalness={0.6} />
-        </mesh>
-      ))}
+      <Facets
+        deps={[]}
+        build={(s) => {
+          for (const x of rackXs) {
+            s.box([x, 1.1, -3.2], [0.8, 2.2, 0.8], "#0b0f18", { bevel: 0.08 });
+            s.box([x, 2.24, -3.2], [0.84, 0.08, 0.84], "#22264a", { bevel: 0.2 });
+          }
+        }}
+      />
       <group ref={leds}>
         {rackXs.flatMap((x) =>
           Array.from({ length: 10 }, (_, j) => (
@@ -310,56 +306,112 @@ function Sirens() {
   );
 }
 
-/** Checkerboard floor tiles as a single instanced mesh. */
-function TiledFloor({ theme }: { theme: ActTheme }) {
+/** Floor: warm planks, glossy night tiles or riveted steel plates, depending on the act. */
+function Floor({ theme }: { theme: ActTheme }) {
   const boxes = useMemo<Box[]>(() => {
     const out: Box[] = [];
-    for (let x = -12; x < 12; x++)
-      for (let z = -10; z < 6; z++) out.push([x, -0.2, z, 1, 0.2, 1, (x + z) % 2 === 0 ? theme.floorA : tint(theme.floorB, (hash(x, z) - 0.5) * 0.04)]);
+    if (theme.floor === "planks") {
+      // 1.6 m x 0.4 m planks in a running bond
+      for (let z = -26; z < 16; z++)
+        for (let x = -8; x < 8; x++) {
+          const off = z % 2 ? 2 : 0;
+          const c = [theme.floorA, theme.floorB, tint(theme.floorA, 0.03), tint(theme.floorB, -0.03)][Math.floor(hash(x, z) * 4)]!;
+          out.push([x * 4 + off - 1, -0.5, z, 3.94, 0.5, 0.96, c]);
+        }
+    } else {
+      const step = theme.floor === "tiles" ? 2 : 3;
+      for (let x = -12; x < 12; x += step / 2)
+        for (let z = -10; z < 6; z += step / 2) {
+          const c = (Math.round(x / (step / 2)) + Math.round(z / (step / 2))) % 2 === 0 ? theme.floorA : tint(theme.floorB, (hash(x, z) - 0.5) * 0.05);
+          out.push([x * 2.4, -0.5, z * 2.4, (step / 2) * 2.4 - 0.06, 0.5, (step / 2) * 2.4 - 0.06, c]);
+        }
+    }
     return out;
   }, [theme]);
-  return <Voxels boxes={boxes} unit={0.6} castShadow={false} />;
+  return <Voxels boxes={boxes} unit={0.4} castShadow={false} bevel={0.25} />;
+}
+
+/** Sky gradient, horizon disc and a faceted city skyline beyond the back windows. */
+function Outside({ theme }: { theme: ActTheme }) {
+  const sky = useMemo(() => {
+    const g = new THREE.PlaneGeometry(60, 18, 1, 6);
+    const top = new THREE.Color(theme.skyTop);
+    const bot = new THREE.Color(theme.skyBottom);
+    const mid = new THREE.Color(theme.sky);
+    const p = g.getAttribute("position") as THREE.BufferAttribute;
+    const cols: number[] = [];
+    for (let i = 0; i < p.count; i++) {
+      const k = (p.getY(i) + 9) / 18;
+      const c = k < 0.4 ? bot.clone().lerp(mid, k / 0.4) : mid.clone().lerp(top, (k - 0.4) / 0.6);
+      cols.push(c.r, c.g, c.b);
+    }
+    g.setAttribute("color", new THREE.Float32BufferAttribute(cols, 3));
+    return g;
+  }, [theme]);
+  useEffect(() => () => sky.dispose(), [sky]);
+  return (
+    <group>
+      <mesh geometry={sky} position={[0, 6, -24]}>
+        <meshBasicMaterial vertexColors fog={false} toneMapped={false} />
+      </mesh>
+      {theme.disc && (
+        <mesh position={[-5, 2.6, -22]}>
+          <icosahedronGeometry args={[1.6, 1]} />
+          <meshBasicMaterial color={theme.disc} fog={false} toneMapped={false} />
+        </mesh>
+      )}
+      <Facets
+        castShadow={false}
+        receiveShadow={false}
+        deps={[theme.id]}
+        seed={theme.id * 13}
+        build={(s) => {
+          for (const [layer, z, hmax] of [[0, -11, 6], [1, -16, 9]] as const) {
+            let x = -16;
+            let i = 0;
+            while (x < 16) {
+              const w = 1 + hash(i, layer) * 1.6;
+              const h = 2.2 + hash(layer, i) * hmax;
+              s.box([x + w / 2, h / 2, z + hash(i, 9) * 1.2], [w * 0.92, h, 1.4], theme.skyline[(i + layer) % theme.skyline.length]!, { bevel: 0.02 });
+              if (hash(i, 3) < 0.3) s.prism([x + w / 2, h + 0.4, z], w * 0.25, 0.8, 4, theme.skyline[i % theme.skyline.length]!, { r2: 0 });
+              if (layer === 0)
+                for (let k = 0; k < h / 0.6; k++)
+                  if (hash(i, k) < 0.28) s.box([x + w / 2 + (hash(k, i) - 0.5) * w * 0.6, 0.5 + k * 0.6, z + 0.75], [0.16, 0.22, 0.05], theme.skylineLit, { bevel: 0 });
+              x += w;
+              i++;
+            }
+          }
+        }}
+      />
+    </group>
+  );
 }
 
 export function Room({ theme }: { theme: ActTheme }) {
   const wall = theme.wall;
   return (
     <group>
-      <TiledFloor theme={theme} />
-      {/* back wall with a band of colour and big windows onto the sky */}
-      <mesh position={[0, 1.2, -6.2]} receiveShadow>
-        <boxGeometry args={[16, 2.4, 0.3]} />
-        <meshStandardMaterial color={wall} roughness={0.9} />
-      </mesh>
-      <mesh position={[0, 2.45, -6.05]}>
-        <boxGeometry args={[16, 0.25, 0.1]} />
-        <meshStandardMaterial color={theme.wallTrim} roughness={0.7} />
-      </mesh>
-      {[-7, -3.5, 0, 3.5, 7].map((x) => (
-        <mesh key={x} position={[x, 3.6, -6.2]} castShadow receiveShadow>
-          <boxGeometry args={[0.6, 2.6, 0.6]} />
-          <meshStandardMaterial color={wall} roughness={0.9} />
-        </mesh>
-      ))}
-      <mesh position={[0, 5.05, -6.2]}>
-        <boxGeometry args={[16, 0.4, 0.7]} />
-        <meshStandardMaterial color={tint(wall, -0.06)} roughness={0.9} />
-      </mesh>
-      {/* side walls */}
-      {[-1, 1].map((sx) => (
-        <group key={sx}>
-          <mesh position={[sx * 7.5, 1.6, -1]} receiveShadow>
-            <boxGeometry args={[0.3, 3.2, 12]} />
-            <meshStandardMaterial color={tint(wall, -0.04)} roughness={0.9} />
-          </mesh>
-          <mesh position={[sx * 7.3, 2.7, -1]}>
-            <boxGeometry args={[0.1, 0.25, 12]} />
-            <meshStandardMaterial color={theme.wallTrim} roughness={0.7} />
-          </mesh>
-        </group>
-      ))}
+      <Floor theme={theme} />
+      <Outside theme={theme} />
+      <Facets
+        deps={[theme.id]}
+        seed={theme.id}
+        build={(s) => {
+          // back wall: low wall, sill, tall windows between mullions, and a header beam
+          s.box([0, 0.6, -6.2], [16, 1.2, 0.3], wall, { bevel: 0.05 });
+          s.box([0, 1.24, -6.0], [16, 0.08, 0.4], tint(wall, 0.12), { bevel: 0.2 });
+          for (const x of [-7.5, -5, -2.5, 0, 2.5, 5, 7.5]) s.box([x, 3, -6.2], [x % 5 === 0 ? 0.5 : 0.22, 3.6, 0.34], theme.wallTrim, { bevel: 0.08 });
+          s.box([0, 2.9, -6.2], [16, 0.08, 0.3], theme.wallTrim, { bevel: 0 });
+          s.box([0, 5.2, -6.2], [16, 0.9, 0.6], tint(wall, -0.06), { bevel: 0.06 });
+          // side walls
+          for (const sx of [-1, 1]) {
+            s.box([sx * 7.5, 1.6, -1], [0.3, 3.2, 12], tint(wall, -0.04), { bevel: 0.03 });
+            s.box([sx * 7.3, 2.7, -1], [0.1, 0.18, 12], theme.wallTrim, { bevel: 0 });
+          }
+        }}
+      />
 
-      <TickerBoard theme={theme} width={7} height={1.3} rows={3} position={[0, 3.55, -5.85]} />
+      <TickerBoard theme={theme} width={7} height={1.3} rows={3} position={[0, 3.55, -5.6]} />
       <TickerBoard theme={theme} width={2.4} height={1.5} rows={4} position={[-4.4, 2.4, -3.6]} rotation={[0, 0.6, 0]} speed={45} />
       <TickerBoard theme={theme} width={2.4} height={1.5} rows={4} position={[4.4, 2.4, -3.6]} rotation={[0, -0.6, 0]} speed={45} />
 

@@ -72,10 +72,10 @@ export function handViews(run: RunState): CardView[] {
 
 export const TYPE_COLORS: Record<CardDef["type"], string> = {
   order: "#d23f2b",
-  hedge: "#2a7fd2",
-  position: "#2fb36b",
-  close: "#d2a12a",
-  play: "#9a5ad2",
+  hedge: "#2a4aa8",
+  position: "#2f9e64",
+  close: "#e0a020",
+  play: "#8a4fc0",
   junk: "#5c5c5c",
 };
 

@@ -109,6 +109,8 @@ function Atmosphere({ theme, low }: { theme: ActTheme; low: boolean }) {
       />
       {/* soft fill from the other side so shaded faces keep their colour */}
       <directionalLight position={[-5, 4, 2]} color={theme.hemiSky} intensity={0.5} />
+      {/* rim: light from the windows behind the opponents, so they pop off the background */}
+      <directionalLight position={[1.5, 3.5, -8]} color={theme.rim} intensity={theme.rimIntensity} />
     </>
   );
 }

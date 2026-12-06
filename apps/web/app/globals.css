@@ -1796,3 +1796,190 @@ input {
 .board tr.me td {
   background: rgba(255, 207, 58, 0.25);
 }
+
+/* ===========================================================================================
+   Low-poly "sunset trading floor" skin. Overrides the tokens and surfaces above so the HTML
+   overlay matches the faceted 3D scene: plum ink, warm cream panels split into two-tone facets,
+   cobalt / gain-green / loss-red accents, and a chunky geometric display face.
+   =========================================================================================== */
+:root {
+  --ink: #21161f;
+  --paper: #fff4e8;
+  --paper-2: #f8e3d0;
+  --facet: #f3d9c3;
+  --dim: #7d6272;
+  --sun: #ffc93a;
+  --sun-2: #f0a020;
+  --mint: #47b77e;
+  --sky: #e98a76;
+  --up: #2f9e64;
+  --down: #d23f2b;
+  --cobalt: #2a4aa8;
+  --plum: #3a2433;
+  --round: 7px;
+  --sans: var(--font-display), ui-rounded, "Nunito", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: var(--font-mono), ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --card-bg: #fff4e6;
+  --card-ink: #21161f;
+}
+
+html,
+body {
+  background: linear-gradient(180deg, #6f5aa8 0%, #e9607a 48%, #ffb45c 100%);
+}
+
+/* panels: a hard diagonal split reads as two facets of one cut surface */
+.lb-card,
+.lb-panel,
+.panel,
+.prompt,
+.toast,
+.topbar-inner,
+.stats-card {
+  background: linear-gradient(158deg, var(--paper) 0 60%, var(--paper-2) 60% 100%);
+}
+
+.btn,
+.topbar button,
+.lb-icons button,
+.prompt button {
+  background: linear-gradient(160deg, #fffaf3 0 55%, #f6e6d6 55% 100%);
+}
+
+.pill.alt {
+  background: #ffc0a8;
+}
+
+.mode-banner {
+  background: linear-gradient(128deg, #ff9a52 0 38%, #e9607a 38% 70%, #6f5aa8 70% 100%);
+}
+
+.btn-wallet {
+  background: linear-gradient(160deg, #3557c0 0 55%, var(--cobalt) 55% 100%);
+}
+
+/* cards: faceted face, a corner facet in the card's type colour and a hex cost gem */
+.card {
+  background: linear-gradient(155deg, #fff8ee 0 56%, #f8e4d1 56% 100%);
+  border-radius: 7px;
+  overflow: visible;
+}
+.card::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 54px;
+  height: 54px;
+  background: var(--type);
+  opacity: 0.18;
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+  border-bottom-right-radius: 5px;
+  pointer-events: none;
+}
+.card-cost {
+  border: none;
+  border-radius: 0;
+  width: 32px;
+  height: 34px;
+  background: linear-gradient(150deg, #ffd860 0 50%, var(--sun-2) 50% 100%);
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+}
+.card-type {
+  border-radius: 2px;
+}
+
+/* compact labels: full text on wide screens, a glyph on phones */
+.short {
+  display: none;
+}
+.tb-act {
+  color: var(--up);
+}
+
+/* in-run top bar on an upright phone: ONE tidy row, stats pill on the left, icon buttons on the right */
+@media (max-width: 560px) and (orientation: portrait) {
+  .topbar {
+    flex-wrap: nowrap;
+    align-items: flex-start;
+    gap: 6px;
+    left: 8px;
+    right: 8px;
+    top: 8px;
+  }
+  .tb-left {
+    flex-wrap: nowrap;
+    white-space: nowrap;
+    gap: 7px;
+    padding: 5px 9px;
+    min-width: 0;
+  }
+  .tb-title,
+  .tb-actname {
+    display: none;
+  }
+  .tb-left > span:nth-child(n + 4) {
+    display: inline;
+  }
+  .tb-left > span:nth-child(5),
+  .tb-left > span:nth-child(6) {
+    display: none;
+  }
+  .tb-right {
+    flex-wrap: nowrap;
+    gap: 5px;
+  }
+  .tb-right button {
+    min-width: 34px;
+    height: 32px;
+    padding: 0 8px;
+    font-size: 14px;
+  }
+  .topbar .full {
+    display: none;
+  }
+  .topbar .short {
+    display: inline;
+  }
+}
+
+/* enemy HP numbers were dark-on-red and unreadable: white with an ink outline */
+.hptext {
+  color: #fff;
+  text-shadow: 1px 1px 0 var(--ink), -1px -1px 0 var(--ink), 1px -1px 0 var(--ink), -1px 1px 0 var(--ink);
+  line-height: 11px;
+}
+
+/* lobby panels on an upright phone sat on top of the music / sound / retro buttons */
+@media (max-width: 560px) and (orientation: portrait) {
+  .lb-panel {
+    top: 104px;
+    max-height: calc(100dvh - 116px);
+  }
+}
+
+/* small-bug sweep: keep card titles clear of the cost gem, and let picker cards grow to fit long rules text and prices */
+.card-name {
+  text-indent: 14px;
+}
+.card-row .card {
+  height: auto;
+  min-height: 176px;
+}
+.tb-right .seed {
+  background: var(--paper);
+  color: var(--ink);
+  opacity: 0.85;
+}
+@media (max-width: 760px), (max-height: 520px) {
+  .card-row .card {
+    min-height: 134px;
+  }
+  .card-row {
+    gap: 10px;
+  }
+}
+.card-name {
+  overflow-wrap: break-word;
+  hyphens: auto;
+}

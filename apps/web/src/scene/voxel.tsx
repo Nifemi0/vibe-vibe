@@ -1,15 +1,16 @@
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { useLayoutEffect, useMemo } from "react";
 import * as THREE from "three";
 import type { ThreeElements } from "@react-three/fiber";
+import { Sculpt } from "./facet";
+import { useFacetMaterial } from "./lowpoly";
 
 /**
- * A voxel model is a list of axis-aligned boxes in voxel units:
+ * A prop authored as a list of axis-aligned boxes in "voxel" units:
  * [x, y, z, width, height, depth, color]. (x, y, z) is the box's min corner.
- * Each list renders as ONE instanced mesh, so a whole character or prop is a single draw call.
+ * Each box is cut as a chamfered, slightly irregular low-poly block, and the whole list is
+ * merged into ONE flat-shaded mesh, so a prop is a single draw call.
  */
 export type Box = [number, number, number, number, number, number, string];
-
-const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
 
 export function Voxels({
   boxes,
@@ -19,6 +20,7 @@ export function Voxels({
   receiveShadow = true,
   emissive,
   emissiveIntensity = 0,
+  bevel = 0.18,
   ...group
 }: {
   boxes: Box[];
@@ -29,48 +31,21 @@ export function Voxels({
   receiveShadow?: boolean;
   emissive?: string;
   emissiveIntensity?: number;
+  /** Chamfer as a fraction of each box's smallest side. */
+  bevel?: number;
 } & Omit<ThreeElements["group"], "name">) {
-  const mesh = useRef<THREE.InstancedMesh>(null);
-  const material = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        name: name ?? "",
-        roughness: 0.85,
-        metalness: 0,
-        emissive: new THREE.Color(emissive ?? "#000"),
-        emissiveIntensity,
-      }),
-    [name, emissive, emissiveIntensity],
-  );
-  useLayoutEffect(() => () => material.dispose(), [material]);
-
-  useLayoutEffect(() => {
-    const m = mesh.current;
-    if (!m) return;
-    const o = new THREE.Object3D();
-    const c = new THREE.Color();
-    boxes.forEach(([x, y, z, w, h, d, color], i) => {
-      o.position.set((x + w / 2) * unit, (y + h / 2) * unit, (z + d / 2) * unit);
-      o.scale.set(w * unit, h * unit, d * unit);
-      o.updateMatrix();
-      m.setMatrixAt(i, o.matrix);
-      m.setColorAt(i, c.set(color));
-    });
-    m.count = boxes.length;
-    m.instanceMatrix.needsUpdate = true;
-    if (m.instanceColor) m.instanceColor.needsUpdate = true;
-    m.computeBoundingSphere();
-  }, [boxes, unit]);
-
+  const material = useFacetMaterial({ name, emissive, emissiveIntensity });
+  const geometry = useMemo(() => {
+    const s = new Sculpt(boxes.length + 3);
+    for (const [x, y, z, w, h, d, color] of boxes) {
+      s.box([(x + w / 2) * unit, (y + h / 2) * unit, (z + d / 2) * unit], [w * unit, h * unit, d * unit], color, { bevel, jit: 0.03 });
+    }
+    return s.mesh(1);
+  }, [boxes, unit, bevel]);
+  useLayoutEffect(() => () => geometry.dispose(), [geometry]);
   return (
     <group {...group}>
-      <instancedMesh
-        key={boxes.length}
-        ref={mesh}
-        args={[UNIT_BOX, material, Math.max(1, boxes.length)]}
-        castShadow={castShadow}
-        receiveShadow={receiveShadow}
-      />
+      <mesh geometry={geometry} material={material} castShadow={castShadow} receiveShadow={receiveShadow} />
     </group>
   );
 }
