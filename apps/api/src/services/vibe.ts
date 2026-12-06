@@ -1,6 +1,8 @@
-import type { RunSummary } from "@degen/engine";
+import { SP_RULES, type RunSummary } from "@degen/engine";
 import { withTx, type Db, type Queryable } from "../db/pool.js";
 import { conflict, notFound } from "../errors.js";
+import { awardDailyPlacement } from "./seasons.js";
+import { RANKED_RUNS_PER_DAY, rankedSlot } from "./slots.js";
 
 /** Earning rules from the design doc (first-pass numbers, to be tuned). */
 export const VIBE_RULES = {
@@ -13,7 +15,7 @@ export const VIBE_RULES = {
   /** Extra per Ascension level on a win (design: +10 per level). */
   perAscensionWin: 10,
   /** Only the first N ranked runs a player starts each UTC day (finished or abandoned) can earn run VIBE. */
-  runsPerDay: 5,
+  runsPerDay: RANKED_RUNS_PER_DAY,
   daily: {
     first: 1000,
     top1pct: 200,
@@ -79,17 +81,7 @@ export async function awardRunVibe(q: Queryable, playerId: number, runId: string
     [playerId, day],
   );
   if ((counted.rows[0].n as number) >= VIBE_RULES.runsPerDay) return 0;
-  // Restarting is not free: every ranked run started that day takes one of the day's slots,
-  // finished or not, so re-rolling Free Runs until a lucky start can't farm VIBE.
-  const slot = await q.query(
-    `SELECT count(*)::int AS n FROM runs r, runs me
-     WHERE me.id = $2 AND r.player_id = $1 AND r.secret IS NOT NULL
-       AND r.reject_reason IS DISTINCT FROM 'rules_changed'
-       AND r.created_at >= date_trunc('day', me.created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
-       AND r.created_at <= me.created_at`,
-    [playerId, runId],
-  );
-  if ((slot.rows[0]?.n as number | undefined ?? 0) > VIBE_RULES.runsPerDay) return 0;
+  if ((await rankedSlot(q, playerId, runId)) > VIBE_RULES.runsPerDay) return 0;
   const ok = await award(q, playerId, amount, "run", runId, `run:${runId}`, now);
   return ok ? amount : 0;
 }
@@ -121,6 +113,9 @@ export async function settleDaily(db: Db, date: string, now = new Date()): Promi
     const awards: Settlement["awards"] = [];
     for (const row of ranked.rows as { player_id: number; rank: number; floors_cleared: number }[]) {
       if (row.floors_cleared < rules.minFloors) continue;
+      // Season Points for placing well (same 5+ floor bar as the VIBE prizes).
+      const sp = row.rank <= top1 ? SP_RULES.dailyTop1pct : row.rank <= top10 ? SP_RULES.dailyTop10pct : 0;
+      if (sp) await awardDailyPlacement(c, date, row.player_id, sp, row.rank, now);
       const amount =
         row.rank === 1 ? (n >= rules.minPlayersForFirst ? rules.first : rules.top1pct)
         : row.rank <= top1 ? rules.top1pct

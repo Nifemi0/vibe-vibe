@@ -1,5 +1,5 @@
-import type { RunState, TraderId } from "@degen/engine";
-import { scoreRun } from "@degen/engine";
+import type { RunState, SeasonItem, TraderId } from "@degen/engine";
+import { scoreRun, seasonItems } from "@degen/engine";
 
 /**
  * Local profile, progression and cosmetics. Everything here is client-side and cosmetic only;
@@ -16,7 +16,19 @@ export interface CosmeticItem {
   color: string;
   /** Second colour where an item needs one (card accent, chip stripe). */
   alt?: string;
-  unlock: { kind: "free" } | { kind: "stat"; stat: keyof ProfileStats; atLeast: number; label: string };
+  unlock: { kind: "free" } | { kind: "stat"; stat: keyof ProfileStats; atLeast: number; label: string } | { kind: "season"; label: string; season: number };
+}
+
+/** A season reward as a locker item. Only the server grants these (see /me/locker). */
+export function seasonCosmetic(s: SeasonItem): CosmeticItem {
+  return { id: s.id, slot: s.slot, name: s.name, color: s.color, alt: s.alt, unlock: { kind: "season", label: s.how, season: s.season } };
+}
+
+/** Reward items of seasons 1..upTo (newest first), for the locker. */
+export function seasonCosmetics(upTo: number): CosmeticItem[] {
+  const out: CosmeticItem[] = [];
+  for (let n = upTo; n >= 1; n--) out.push(...seasonItems(n).map(seasonCosmetic));
+  return out;
 }
 
 export const COSMETICS: CosmeticItem[] = [
@@ -99,13 +111,20 @@ export function saveProfile(p: Profile): void {
   localStorage.setItem(KEY, JSON.stringify(p));
 }
 
-export function isUnlocked(item: CosmeticItem, stats: ProfileStats): boolean {
-  return item.unlock.kind === "free" || stats[item.unlock.stat] >= item.unlock.atLeast;
+export function isUnlocked(item: CosmeticItem, stats: ProfileStats, granted: readonly string[] = []): boolean {
+  if (item.unlock.kind === "free") return true;
+  if (item.unlock.kind === "season") return granted.includes(item.id);
+  return stats[item.unlock.stat] >= item.unlock.atLeast;
 }
 
 export function item(id: string): CosmeticItem {
-  return COSMETICS.find((c) => c.id === id) ?? COSMETICS[0]!;
+  const found = COSMETICS.find((c) => c.id === id);
+  if (found) return found;
+  const m = /^s(\d+)_/.exec(id);
+  const s = m ? seasonItems(Number(m[1])).find((x) => x.id === id) : undefined;
+  return s ? seasonCosmetic(s) : COSMETICS[0]!;
 }
+
 
 /** Fold a finished run into the profile. */
 export function recordRun(p: Profile, run: RunState): Profile {
@@ -125,21 +144,5 @@ export function recordRun(p: Profile, run: RunState): Profile {
   return { ...p, stats, history: [rec, ...p.history].slice(0, 20) };
 }
 
-/** Season tiers come from total score earned this season. */
-export const SEASON = { id: 0, name: "Preseason", endsOn: "2027-01-31" };
-export const TIERS = [
-  { name: "Paper", at: 0, color: "#c9c3bb" },
-  { name: "Bronze", at: 1500, color: "#c98b4a" },
-  { name: "Silver", at: 5000, color: "#b8c4d0" },
-  { name: "Gold", at: 12000, color: "#ffcf3a" },
-  { name: "Diamond", at: 30000, color: "#7fe8ff" },
-];
-
-export function tierFor(total: number): { tier: (typeof TIERS)[number]; next: (typeof TIERS)[number] | null; progress: number } {
-  let i = 0;
-  while (i + 1 < TIERS.length && total >= TIERS[i + 1]!.at) i++;
-  const tier = TIERS[i]!;
-  const next = TIERS[i + 1] ?? null;
-  const progress = next ? (total - tier.at) / (next.at - tier.at) : 1;
-  return { tier, next, progress };
-}
+/** Season tiers come from Season Points (see the engine's seasons.ts). */
+export { SEASON_TIERS as TIERS, tierForPoints as tierFor } from "@degen/engine";

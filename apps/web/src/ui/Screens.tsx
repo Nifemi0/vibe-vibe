@@ -12,6 +12,7 @@ import type { Game } from "@/game/useGame";
 import { BONUS_LABELS, cardView, ROOM_ICONS, ROOM_NAMES } from "@/game/describe";
 import { Card } from "./Card";
 import type { Submission } from "@/Game";
+import { item } from "@/game/locker";
 
 function Panel({ title, subtitle, children, wide }: { title: string; subtitle?: string; children: React.ReactNode; wide?: boolean }) {
   return (
@@ -83,6 +84,8 @@ function SubmissionLine({ s }: { s: Submission }) {
         <div className="sub-line ok">
           ✓ Verified · score {s.score.toLocaleString()}
           {s.vibe > 0 ? ` · +${s.vibe} VIBE` : ""}
+          {s.sp > 0 ? ` · +${s.sp.toLocaleString()} SP` : ""}
+          {s.items.length > 0 ? ` · 🎁 ${s.items.map((i) => item(i).name).join(", ")} unlocked` : ""}
         </div>
       );
     default:

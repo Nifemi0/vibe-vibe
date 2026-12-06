@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { deriveDailySeed, deriveModifiers, type MarketModifiers, type MarketSnapshot } from "@degen/engine";
 import type { Queryable } from "../db/pool.js";
-import { badRequest } from "../errors.js";
+import { badRequest, HttpError } from "../errors.js";
 import type { PriceSource } from "../market/priceSource.js";
 import { utcDate } from "../time.js";
 
@@ -36,14 +36,44 @@ export async function getDailySeed(db: Queryable, date: string): Promise<DailySe
 
 /**
  * Get the day's seed, building it from market prices if this is the first request.
- * Normally the daily job builds it right after 00:00 UTC; lazy creation is a fallback.
+ * Normally the daily cron builds it right after 00:00 UTC; lazy creation is a fallback.
+ *
+ * Prices are always read AS OF 00:00 UTC that day (and 24h before), never "now", so the
+ * day's market doesn't depend on who asked first or when, and anyone can re-read the
+ * published feed rounds on-chain. If the price feeds can't be read, nothing is stored and
+ * the caller gets a 503; the next request tries again (there is no fake-price fallback).
  */
 export async function ensureDailySeed(db: Queryable, date: string, source: PriceSource, now = new Date()): Promise<DailySeed> {
   const existing = await getDailySeed(db, date);
   if (existing) return existing;
   if (date > utcDate(now)) throw badRequest("future_date", "That day's market hasn't happened yet");
+  // Give the chain a moment past midnight, so every feed round stamped at or before 00:00 has landed.
+  if (now.getTime() - Date.parse(`${date}T00:00:00Z`) < SETTLE_MS) {
+    throw new HttpError(503, "market_opening", "Today's market opens in a moment. Try again shortly.");
+  }
+  // Reading the feeds takes a few seconds; requests that arrive meanwhile share one read.
+  let pending = building.get(date);
+  if (!pending) {
+    pending = buildDailySeed(db, date, source).finally(() => building.delete(date));
+    building.set(date, pending);
+  }
+  return pending;
+}
 
-  const snapshot = await source.snapshot(date === utcDate(now) ? now : new Date(`${date}T00:00:00Z`));
+/** How long after 00:00 UTC before the day's prices are read. */
+export const SETTLE_MS = 60_000;
+
+const building = new Map<string, Promise<DailySeed>>();
+
+async function buildDailySeed(db: Queryable, date: string, source: PriceSource): Promise<DailySeed> {
+  let snapshot: MarketSnapshot;
+  try {
+    snapshot = await source.snapshot(new Date(`${date}T00:00:00Z`));
+  } catch (err) {
+    throw new HttpError(503, "market_unavailable", "Today's market prices can't be read right now. Try again in a minute.", {
+      reason: (err as Error).message?.slice(0, 200),
+    });
+  }
   const modifiers = deriveModifiers(snapshot);
   const nonce = randomBytes(16).toString("hex");
   const seed = deriveDailySeed(date, snapshot, nonce);

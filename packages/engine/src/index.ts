@@ -12,6 +12,7 @@ export { CARDS, getCard, cardStats, rewardPool } from "./content/cards.js";
 export { ENEMIES, ENCOUNTERS, MAX_ENEMIES, getEnemy } from "./content/enemies.js";
 export { RELICS, TRADERS, TRADER_IDS, DROPPABLE_RELICS, getRelic, getTrader } from "./content/relics.js";
 export * from "./ascension.js";
+export * from "./seasons.js";
 export { EVENTS, REGULAR_EVENTS } from "./content/events.js";
 
 /** Bump when rules change in a way that changes replays. Stored with every run. */

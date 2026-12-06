@@ -14,10 +14,15 @@ const schema = z.object({
   /** Robinhood Chain mainnet is 4663, testnet 46630. */
   CHAIN_ID: z.coerce.number().int().default(4663),
   RPC_URL: z.string().default("https://rpc.mainnet.chain.robinhood.com"),
-  /** "stub" (deterministic fake prices) or "chainlink" (reads CHAINLINK_FEEDS on RPC_URL). */
-  PRICE_SOURCE: z.enum(["stub", "chainlink"]).default("stub"),
-  /** JSON array: [{"symbol":"NVDA","sector":"tech","address":"0x..."}] */
-  CHAINLINK_FEEDS: z.string().default("[]"),
+  /**
+   * "chainlink" (real Robinhood Chain prices) or "stub" (deterministic fake prices).
+   * Defaults to chainlink when NODE_ENV is production, stub otherwise (dev and tests).
+   */
+  PRICE_SOURCE: z.enum(["stub", "chainlink"]).optional(),
+  /** JSON array [{"symbol":"NVDA","sector":"tech","address":"0x..."}]. Empty: the built-in mainnet basket. */
+  CHAINLINK_FEEDS: z.string().default(""),
+  /** Vercel Cron sends this as a bearer token to /cron/daily. The cron route is off when unset. */
+  CRON_SECRET: z.string().min(16).optional(),
   /** Bearer token for /admin routes. Admin routes are disabled when unset. */
   ADMIN_TOKEN: z.string().optional(),
   CORS_ORIGIN: z.string().default("http://localhost:3000"),
@@ -28,7 +33,7 @@ const schema = z.object({
   RATE_LIMIT_PER_MIN: z.coerce.number().int().min(0).default(300),
 });
 
-export type Config = Omit<z.infer<typeof schema>, "JWT_SECRET"> & { JWT_SECRET: string };
+export type Config = Omit<z.infer<typeof schema>, "JWT_SECRET" | "PRICE_SOURCE"> & { JWT_SECRET: string; PRICE_SOURCE: "stub" | "chainlink" };
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
   const cfg = schema.parse(env);
@@ -38,5 +43,6 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     if (cfg.NODE_ENV !== "development" && cfg.NODE_ENV !== "test") throw new Error("Set JWT_SECRET (32+ random characters)");
     secret = randomBytes(32).toString("hex");
   }
-  return { ...cfg, JWT_SECRET: secret };
+  const PRICE_SOURCE = cfg.PRICE_SOURCE ?? (cfg.NODE_ENV === "production" ? "chainlink" : "stub");
+  return { ...cfg, JWT_SECRET: secret, PRICE_SOURCE };
 }
