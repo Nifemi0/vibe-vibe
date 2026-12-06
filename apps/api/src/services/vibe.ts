@@ -30,12 +30,14 @@ export async function award(
   reason: string,
   ref: string | null,
   idempotencyKey: string,
+  /** Stamp the entry with the app clock, so per-day caps count by the same clock that checks them. */
+  at?: Date,
 ): Promise<boolean> {
   if (amount === 0) return false;
   const r = await q.query(
-    `INSERT INTO vibe_ledger (player_id, amount, reason, ref, idempotency_key)
-     VALUES ($1, $2, $3, $4, $5) ON CONFLICT (idempotency_key) DO NOTHING`,
-    [playerId, amount, reason, ref, idempotencyKey],
+    `INSERT INTO vibe_ledger (player_id, amount, reason, ref, idempotency_key, created_at)
+     VALUES ($1, $2, $3, $4, $5, COALESCE($6::timestamptz, now())) ON CONFLICT (idempotency_key) DO NOTHING`,
+    [playerId, amount, reason, ref, idempotencyKey, at ?? null],
   );
   return (r.rowCount ?? 0) > 0;
 }
@@ -74,7 +76,7 @@ export async function awardRunVibe(q: Queryable, playerId: number, runId: string
     [playerId, day],
   );
   if ((counted.rows[0].n as number) >= VIBE_RULES.runsPerDay) return 0;
-  const ok = await award(q, playerId, amount, "run", runId, `run:${runId}`);
+  const ok = await award(q, playerId, amount, "run", runId, `run:${runId}`, now);
   return ok ? amount : 0;
 }
 
