@@ -84,6 +84,7 @@ export async function awardRunVibe(q: Queryable, playerId: number, runId: string
   const slot = await q.query(
     `SELECT count(*)::int AS n FROM runs r, runs me
      WHERE me.id = $2 AND r.player_id = $1 AND r.secret IS NOT NULL
+       AND r.reject_reason IS DISTINCT FROM 'rules_changed'
        AND r.created_at >= date_trunc('day', me.created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
        AND r.created_at <= me.created_at`,
     [playerId, runId],

@@ -13,6 +13,8 @@ export class ApiError extends Error {
     public status: number,
     public code: string,
     message: string,
+    /** Extra data the server sent with the error (e.g. how to resume after an update). */
+    public details?: unknown,
   ) {
     super(message);
   }
@@ -35,8 +37,8 @@ export async function call<T>(method: "GET" | "POST", path: string, token: strin
   } catch {
     throw new ApiError(0, "network", "Can't reach the game server");
   }
-  const json = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
-  if (!res.ok) throw new ApiError(res.status, json.error ?? "error", json.message ?? `Request failed (${res.status})`);
+  const json = (await res.json().catch(() => ({}))) as { error?: string; message?: string; details?: unknown };
+  if (!res.ok) throw new ApiError(res.status, json.error ?? "error", json.message ?? `Request failed (${res.status})`, json.details);
   return json as T;
 }
 
@@ -66,6 +68,13 @@ export interface SubmitResult {
 
 export function submitServerRun(token: string, id: string, actions: Action[], checksum: string) {
   return call<SubmitResult>("POST", `/runs/${id}/submit`, token, { actions, checksum });
+}
+
+/** A game update interrupted a run. `actions` (when resumable) is what the server kept. */
+export function updateInterrupted(e: unknown): { resumable: boolean; actions: Action[] } | null {
+  if (!(e instanceof ApiError) || e.code !== "rules_changed") return null;
+  const d = (e.details ?? {}) as { resumable?: boolean; actions?: Action[] };
+  return { resumable: !!d.resumable && Array.isArray(d.actions), actions: d.actions ?? [] };
 }
 
 export function todayUtc(): string {

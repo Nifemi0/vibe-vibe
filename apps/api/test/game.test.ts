@@ -103,6 +103,60 @@ describe("ranked daily runs", () => {
     expect(done.submit!.statusCode).toBe(200);
   });
 
+  it("a game update mid-run: the run carries on under the new rules when its moves still replay", async () => {
+    const { token } = await signIn(ctx);
+    const run = (await startRun(token, { mode: "free", trader: "whale" })).json().run;
+    const part = await playRanked(ctx, token, run, "mid-update", { stopAfter: 30 });
+    await ctx.db.query("UPDATE runs SET rules_version = '0.0.0-old' WHERE id = $1", [run.id]);
+
+    const next = await ctx.app.inject({
+      method: "POST", url: `/runs/${run.id}/actions`, headers: auth(token),
+      payload: { from: part.committed, actions: [...part.log.slice(part.committed), { type: "end_turn" }] },
+    });
+    expect(next.statusCode).toBe(409);
+    expect(next.json()).toMatchObject({ error: "rules_changed", details: { resumable: true } });
+    const kept = next.json().details.actions;
+    expect(kept).toEqual(JSON.parse(JSON.stringify(part.log.slice(0, part.committed))));
+
+    const done = await playRanked(ctx, token, run, "mid-update-2", { resume: kept });
+    expect(done.submit!.statusCode).toBe(200);
+  });
+
+  it("a game update mid-run that breaks the run sets it aside without using up a VIBE slot", async () => {
+    const { token } = await signIn(ctx);
+    const me = (await ctx.app.inject({ method: "GET", url: "/me", headers: auth(token) })).json();
+    const run = (await startRun(token, { mode: "free" })).json().run;
+    await playRanked(ctx, token, run, "broken-by-update", { stopAfter: 20 });
+    // Under the "new rules" the committed moves no longer replay.
+    await ctx.db.query(
+      `UPDATE runs SET rules_version = '0.0.0-old', actions = '[{"type":"pick_bonus","index":99}]'::jsonb WHERE id = $1`, [run.id]);
+    const next = await ctx.app.inject({
+      method: "POST", url: `/runs/${run.id}/actions`, headers: auth(token), payload: { from: 1, actions: [{ type: "end_turn" }] },
+    });
+    expect(next.statusCode).toBe(409);
+    expect(next.json()).toMatchObject({ error: "rules_changed", details: { resumable: false } });
+    const row = (await ctx.db.query("SELECT status, reject_reason FROM runs WHERE id = $1", [run.id])).rows[0];
+    expect(row).toEqual({ status: "abandoned", reject_reason: "rules_changed" });
+
+    // Five more ranked runs today all still earn: the broken one didn't take a slot.
+    const ids: string[] = [];
+    for (let i = 0; i < 5; i++) ids.push((await startRun(token, { mode: "free" })).json().run.id);
+    const fifth = await withTx(ctx.db, (c) => awardRunVibe(c, me.playerId, ids[4]!, fake({ floorsCleared: 10 }), ctx.clock.now));
+    expect(fifth).toBe(VIBE_RULES.base);
+  });
+
+  it("a Daily Run broken by a game update starts fresh instead of being lost for the day", async () => {
+    const { token } = await signIn(ctx);
+    const run = (await startRun(token, { mode: "daily" })).json().run;
+    await ctx.db.query(
+      `UPDATE runs SET rules_version = '0.0.0-old', actions = '[{"type":"pick_bonus","index":99}]'::jsonb WHERE id = $1`, [run.id]);
+    const again = await startRun(token, { mode: "daily" });
+    expect(again.statusCode).toBe(201);
+    expect(again.json()).toMatchObject({ resumed: false, run: { id: run.id, status: "active" }, actions: [] });
+    const done = await playRanked(ctx, token, again.json().run, "daily-after-update");
+    expect(done.submit!.statusCode).toBe(200);
+  });
+
   it("a log copied from another player on the same daily doesn't verify", async () => {
     const a = await signIn(ctx);
     const b = await signIn(ctx);
