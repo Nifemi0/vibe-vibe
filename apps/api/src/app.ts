@@ -22,7 +22,18 @@ import {
   submitRunSchema,
 } from "./services/runs.js";
 import { ensureDailySeed, getDailySeed } from "./services/seeds.js";
+import {
+  dueSeasons,
+  getSeason,
+  lockerItems,
+  playerStanding,
+  seasonForDate,
+  seasonInfo,
+  seasonStandings,
+  settleSeason,
+} from "./services/seasons.js";
 import { balance, history, settleDaily, VIBE_RULES } from "./services/vibe.js";
+import { SEASON_TIERS, SP_RULES, addDays, tierForPoints } from "@degen/engine";
 import { isDateString, utcDate } from "./time.js";
 
 export interface AppDeps {
@@ -70,6 +81,22 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     const got = Buffer.from(req.headers.authorization ?? "");
     const want = Buffer.from(`Bearer ${config.ADMIN_TOKEN}`);
     if (got.length !== want.length || !timingSafeEqual(got, want)) throw forbidden();
+  }
+
+  /** Vercel Cron calls with `Authorization: Bearer $CRON_SECRET`. Off (404) without a secret. */
+  function requireCron(req: FastifyRequest): void {
+    if (!config.CRON_SECRET) throw notFound();
+    const got = Buffer.from(req.headers.authorization ?? "");
+    const want = Buffer.from(`Bearer ${config.CRON_SECRET}`);
+    if (got.length !== want.length || !timingSafeEqual(got, want)) throw forbidden();
+  }
+
+  function seasonParam(raw: string): number {
+    if (raw === "current") return seasonForDate(utcDate(now())).number;
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 1 || n > 10_000) throw badRequest("bad_season", "Use a season number or 'current'");
+    if (getSeason(n).startsOn > utcDate(now())) throw notFound("That season hasn't started");
+    return n;
   }
 
   function dateParam(raw: string): string {
@@ -164,6 +191,36 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       return submitRun(db, s.playerId, run.id, body, now());
     });
 
+    // --- Seasons --------------------------------------------------------------
+    app.get<{ Params: { season: string } }>("/seasons/:season", async (req) => {
+      const today = utcDate(now());
+      const n = seasonParam(req.params.season);
+      const info = await seasonInfo(db, getSeason(n), today);
+      return { ...info, tiers: SEASON_TIERS, points: SP_RULES, next: n > 0 ? getSeason(n + 1) : getSeason(1) };
+    });
+
+    app.get<{ Params: { season: string }; Querystring: { limit?: string; offset?: string } }>("/seasons/:season/standings", async (req) => {
+      const n = seasonParam(req.params.season);
+      const q = z
+        .object({ limit: z.coerce.number().int().min(1).max(500).default(100), offset: z.coerce.number().int().min(0).default(0) })
+        .parse(req.query);
+      if (n === 0) return { season: 0, final: false, total: 0, entries: [] };
+      return seasonStandings(db, n, q.limit, q.offset);
+    });
+
+    app.get("/me/season", async (req) => {
+      const s = await session(req);
+      const season = seasonForDate(utcDate(now()));
+      const standing = season.number > 0 ? await playerStanding(db, season.number, s.playerId) : { points: 0, rank: null };
+      const t = tierForPoints(standing.points);
+      return { season: season.number, points: standing.points, rank: standing.rank, tier: t.tier.id, next: t.next?.id ?? null, progress: t.progress };
+    });
+
+    app.get("/me/locker", async (req) => {
+      const s = await session(req);
+      return { items: await lockerItems(db, s.playerId) };
+    });
+
     // --- Leaderboards ---------------------------------------------------------
     app.get<{ Params: { date: string }; Querystring: { limit?: string; offset?: string } }>("/leaderboard/daily/:date", async (req) => {
       const date = dateParam(req.params.date);
@@ -182,6 +239,40 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     app.post<{ Params: { date: string } }>("/admin/daily/:date/settle", async (req) => {
       requireAdmin(req);
       return settleDaily(db, dateParam(req.params.date), now());
+    });
+
+    app.post<{ Params: { season: string } }>("/admin/seasons/:season/settle", async (req) => {
+      requireAdmin(req);
+      return settleSeason(db, seasonParam(req.params.season), now());
+    });
+
+    /**
+     * The daily job (Vercel Cron, shortly after 00:00 UTC): build today's Market Seed from
+     * Chainlink, settle yesterday's Daily board, and close any season that has ended.
+     * Each step is idempotent, so a retry or a manual call is safe.
+     */
+    app.get("/cron/daily", async (req) => {
+      requireCron(req);
+      const today = utcDate(now());
+      const out: Record<string, unknown> = { today };
+      try {
+        const seed = await ensureDailySeed(db, today, prices, now());
+        out.seed = { date: seed.date, source: seed.source, modifiers: seed.modifiers };
+      } catch (err) {
+        out.seed = { error: (err as Error).message };
+      }
+      const yesterday = addDays(today, -1);
+      if (await getDailySeed(db, yesterday)) {
+        const st = await settleDaily(db, yesterday, now());
+        out.daily = { date: st.date, players: st.players, awards: st.awards.length, alreadySettled: st.alreadySettled };
+      }
+      const seasons = [];
+      for (const n of await dueSeasons(db, today)) {
+        const st = await settleSeason(db, n, now());
+        seasons.push({ season: n, players: st.players, rewards: st.rewards.length });
+      }
+      out.seasons = seasons;
+      return out;
     });
   });
 

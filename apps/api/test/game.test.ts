@@ -373,7 +373,10 @@ describe("traders and acts", () => {
     const me = (await ctx.app.inject({ method: "GET", url: "/me", headers: auth(token) })).json();
     // Re-roll six Free Runs (each start abandons the last), then finish the seventh.
     const ids: string[] = [];
-    for (let i = 0; i < 7; i++) ids.push((await startRun(token, { mode: "free" })).json().run.id);
+    for (let i = 0; i < 7; i++) {
+      ctx.clock.now = new Date(ctx.clock.now.getTime() + 1000); // runs start at the app clock's time
+      ids.push((await startRun(token, { mode: "free" })).json().run.id);
+    }
     const late = await withTx(ctx.db, (c) => awardRunVibe(c, me.playerId, ids[6]!, fake({ floorsCleared: 10 }), ctx.clock.now));
     expect(late).toBe(0);
     const early = await withTx(ctx.db, (c) => awardRunVibe(c, me.playerId, ids[0]!, fake({ floorsCleared: 10 }), ctx.clock.now));

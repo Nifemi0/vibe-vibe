@@ -68,12 +68,23 @@ Content lives in `packages/engine/src/content/` as data (cards, enemies, relics,
 | GET | `/leaderboard/daily/:date\|today` | | `?limit&offset` |
 | POST | `/admin/seeds/:date` | `ADMIN_TOKEN` | Build a day's seed |
 | POST | `/admin/daily/:date/settle` | `ADMIN_TOKEN` | Pay out a finished day's leaderboard (idempotent) |
+| GET | `/seasons/:n\|current` | | Season dates, today's events (weekly + market), tiers, reward items |
+| GET | `/seasons/:n\|current/standings` | | Public Season Points standings (`?limit&offset`); frozen once the season is settled |
+| GET | `/me/season`, `/me/locker` | Bearer | Your SP, rank and tier; locker items earned on the server |
+| POST | `/admin/seasons/:n/settle` | `ADMIN_TOKEN` | Close a finished season (idempotent) |
+| GET | `/cron/daily` | `CRON_SECRET` | Daily job: build today's seed, settle yesterday, close ended seasons |
 
-Scheduled jobs: `npm run seed:daily -w @degen/api` at 00:00 UTC and `npm run settle:daily -w @degen/api` just after.
+Scheduled jobs: on Vercel, `apps/web/vercel.json` runs `/api/cron/daily` at 00:05 UTC (needs `CRON_SECRET` in the project env). Elsewhere: `npm run seed:daily -w @degen/api` at 00:00 UTC and `npm run settle:daily -w @degen/api` just after. `npm run prices:check -w @degen/api [-- YYYY-MM-DD]` prints the real prices a day would use, without touching the database.
 
 ### Market Seed
 
-`PRICE_SOURCE=stub` (default) gives deterministic fake prices per date. `PRICE_SOURCE=chainlink` reads Chainlink AggregatorV3 proxies on Robinhood Chain (`CHAINLINK_FEEDS`, `RPC_URL`); the 24h-ago price comes from walking back feed rounds. Feed addresses aren't filled in yet: take them from Chainlink's data feeds directory for Robinhood Chain. Prices only change gameplay (volatility, sector rooms, Market Event room); they never change VIBE payouts.
+The Daily Market is built from real prices: Chainlink feeds on Robinhood Chain mainnet (chain 4663) for NVDA, AAPL, GOOGL, TSLA, AMZN, ETH and BTC (addresses in `apps/api/src/market/feeds.ts`). Each feed is read **as of 00:00 UTC** that day and 24 hours earlier, by binary search over its rounds, so the result doesn't depend on when the server asked; the round ids and update times are published in the snapshot (`/seeds/:date`), so anyone can check them on-chain and recompute the modifiers and seed. The stock feeds are 24/5: when the 24h window falls on a closed market, stocks read flat and only crypto moves. If the feeds can't be read, the API answers 503 and stores nothing (no fake-price day); the next request or the cron tries again.
+
+`PRICE_SOURCE` defaults to `chainlink` when `NODE_ENV=production` and `stub` (deterministic fake prices per date) otherwise. Prices only change gameplay (volatility, sector rooms, Market Event room) and season market events; they never change VIBE payouts.
+
+### Seasons
+
+Four-week seasons from 2026-12-07 (`packages/engine/src/seasons.ts`, shared by server and client and outside the rules, so they never change a replay). Season Points (SP) come only from server-verified ranked runs: score / 10, +50 for a Daily Run with 5+ floors, +25 per Ascension level on a win, plus event bonuses, for the same first 5 ranked starts per player per UTC day as VIBE. Daily placement adds SP when the day is settled (top 1%: 300, top 10%: 100). A run counts in the season and events of the day it started. Weekly events rotate (Opening Bell, Leverage Week, Elite Hunt, Closing Bell) and each has a one-time locker goal; market events (Flash Crash on a wild day, a Big Mover day) come from the real Daily Market and only boost that day's Daily Run. Tiers (Bronze 300, Silver 1,500, Gold 4,000, Diamond 9,000 SP) grant that season's locker items as you reach them. A day after a season ends it is settled: standings freeze, the top 10 at Silver or better get a trophy, #1 gets the crown with 10+ players, and late points stop. Each new season starts everyone at 0 SP; VIBE, Ascension unlocks and locker items carry over.
 
 ### VIBE (off-chain points)
 

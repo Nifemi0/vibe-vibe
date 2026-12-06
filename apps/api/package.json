@@ -9,6 +9,7 @@
     "migrate": "tsx src/db/migrate.ts",
     "seed:daily": "tsx src/jobs/dailySeed.ts",
     "settle:daily": "tsx src/jobs/settleDaily.ts",
+    "prices:check": "tsx src/jobs/checkPrices.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run"
   },

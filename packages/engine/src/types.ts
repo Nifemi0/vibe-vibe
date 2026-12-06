@@ -150,6 +150,20 @@ export interface AssetQuote {
   price: number;
   /** Price about 24 hours earlier. */
   price24hAgo: number;
+  /**
+   * Where the prices came from, so anyone can check them on-chain. Not part of the
+   * seed hash (see canonicalSnapshot), so it can grow without changing seeds.
+   */
+  feed?: {
+    /** Chainlink AggregatorV3 proxy address. */
+    address: string;
+    chainId: number;
+    /** Round read for `price` and for `price24hAgo` (decimal strings), with their update times. */
+    round: string;
+    updatedAt: string;
+    round24hAgo: string;
+    updatedAt24hAgo: string;
+  };
 }
 
 export interface MarketSnapshot {

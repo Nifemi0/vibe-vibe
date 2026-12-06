@@ -1,4 +1,4 @@
-import { NEUTRAL_MODIFIERS, type Action, type MarketModifiers, type RunConfig } from "@degen/engine";
+import { NEUTRAL_MODIFIERS, type Action, type AssetQuote, type MarketModifiers, type PointsLine, type RunConfig, type SeasonItem } from "@degen/engine";
 
 /**
  * Read-only calls to apps/api. Set NEXT_PUBLIC_API_URL to enable; without it the lobby
@@ -60,10 +60,19 @@ export function commitServerActions(token: string, id: string, from: number, act
   return call<{ committed: number; entropy?: string }>("POST", `/runs/${id}/actions`, token, { from, actions });
 }
 
+export interface SeasonAward {
+  season: number;
+  points: number;
+  lines: PointsLine[];
+  items: string[];
+  skipped?: string;
+}
+
 export interface SubmitResult {
   run: ServerRun & { score: number | null };
   summary: { score: number; checksum: string; status: string };
   vibeAwarded: number;
+  season?: SeasonAward;
 }
 
 export function submitServerRun(token: string, id: string, actions: Action[], checksum: string) {
@@ -86,6 +95,10 @@ export interface Daily {
   seed: string;
   modifiers: MarketModifiers;
   online: boolean;
+  /** The real prices behind today's dungeon (empty offline). */
+  assets: AssetQuote[];
+  /** "chainlink" for real Robinhood Chain prices. */
+  source: string;
 }
 
 export interface StandingRow {
@@ -107,14 +120,63 @@ async function getJson<T>(path: string): Promise<T | null> {
 }
 
 export async function fetchDaily(): Promise<Daily> {
-  const date = todayUtc();
-  const seed = await getJson<{ date: string; seed: string; modifiers: MarketModifiers }>(`/seeds/${date}`);
-  if (seed) return { date, seed: seed.seed, modifiers: seed.modifiers, online: true };
-  return { date, seed: `offline-${date}`, modifiers: { ...NEUTRAL_MODIFIERS }, online: false };
+  // Ask for the server's "today", so a client clock that is off near midnight still gets the live board.
+  const seed = await getJson<{ date: string; seed: string; modifiers: MarketModifiers; source: string; snapshot: { assets: AssetQuote[] } }>(`/seeds/today`);
+  const date = seed?.date ?? todayUtc();
+  if (seed) return { date, seed: seed.seed, modifiers: seed.modifiers, online: true, assets: seed.snapshot?.assets ?? [], source: seed.source };
+  return { date, seed: `offline-${date}`, modifiers: { ...NEUTRAL_MODIFIERS }, online: false, assets: [], source: "offline" };
 }
 
 export async function fetchStandings(date: string): Promise<StandingRow[] | null> {
   const r = await getJson<{ entries: { rank: number; address: string; score: number; floorsCleared: number }[] }>(`/leaderboard/daily/${date}?limit=20`);
   if (!r) return null;
   return r.entries.map((e) => ({ rank: e.rank, who: `${e.address.slice(0, 6)}…${e.address.slice(-4)}`, score: e.score, floors: e.floorsCleared }));
+}
+
+export interface SeasonEventInfo {
+  id: string;
+  kind: "weekly" | "market";
+  name: string;
+  text: string;
+  startsOn: string;
+  endsOn: string;
+  goal: { text: string; item: string } | null;
+}
+
+export interface SeasonInfo {
+  number: number;
+  name: string;
+  startsOn: string;
+  endsOn: string;
+  live: boolean;
+  settled: boolean;
+  events: SeasonEventInfo[];
+  rewards: SeasonItem[];
+  runsPerDay: number;
+  next: { number: number; name: string; startsOn: string };
+}
+
+export function fetchSeason(which: number | "current" = "current"): Promise<SeasonInfo | null> {
+  return getJson<SeasonInfo>(`/seasons/${which}`);
+}
+
+export interface SeasonRow {
+  rank: number;
+  who: string;
+  address: string;
+  points: number;
+  tier: string;
+}
+
+export async function fetchSeasonStandings(season: number, limit = 20): Promise<{ final: boolean; total: number; rows: SeasonRow[] } | null> {
+  if (season <= 0) return { final: false, total: 0, rows: [] };
+  const r = await getJson<{ final: boolean; total: number; entries: { rank: number; address: string; points: number; tier: string }[] }>(
+    `/seasons/${season}/standings?limit=${limit}`,
+  );
+  if (!r) return null;
+  return {
+    final: r.final,
+    total: r.total,
+    rows: r.entries.map((e) => ({ ...e, who: `${e.address.slice(0, 6)}…${e.address.slice(-4)}` })),
+  };
 }

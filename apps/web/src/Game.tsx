@@ -20,7 +20,7 @@ import { fetchMe, loadAuth, saveAuth, signIn, type Auth, type Me } from "@/game/
 export type Submission =
   | { state: "none" }
   | { state: "submitting" }
-  | { state: "verified"; score: number; vibe: number }
+  | { state: "verified"; score: number; vibe: number; sp: number; items: string[] }
   | { state: "rejected" | "error"; message: string };
 
 interface Pending {
@@ -179,7 +179,7 @@ export function Game() {
     setSubmission({ state: "submitting" });
     submitServerRun(sr.token, sr.id, state.log, summarize(run).checksum)
       .then((r) => {
-        setSubmission({ state: "verified", score: r.summary.score, vibe: r.vibeAwarded });
+        setSubmission({ state: "verified", score: r.summary.score, vibe: r.vibeAwarded, sp: r.season?.points ?? 0, items: r.season?.items ?? [] });
         void refreshMe(auth);
       })
       .catch((e: unknown) => {

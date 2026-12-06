@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ascensionRules, getRelic, MAX_ASCENSION, TRADER_IDS, TRADERS, type RunConfig, type TraderId } from "@degen/engine";
-import { fetchDaily, fetchStandings, type Daily, type StandingRow } from "@/game/api";
-import { COSMETICS, isUnlocked, SEASON, tierFor, type Profile, type Slot } from "@/game/locker";
+import { fetchDaily, fetchSeason, fetchSeasonStandings, fetchStandings, type Daily, type SeasonInfo, type SeasonRow, type StandingRow } from "@/game/api";
+import { COSMETICS, isUnlocked, seasonCosmetics, tierFor, type Profile, type Slot } from "@/game/locker";
 import { freeRunConfig, newSeed } from "@/game/useGame";
 import { hasWallet, shortAddress, type Auth, type Me } from "@/game/wallet";
 import { AudioToggles } from "./AudioToggles";
@@ -20,6 +20,10 @@ type Tab = "play" | "events" | "locker" | "standings";
 
 const SLOT_NAMES: Record<Slot, string> = { desk: "Desk finish", knob: "Lever knob", chips: "Hedge chips", cards: "Card style" };
 
+function daysUntil(date: string): number {
+  return Math.max(0, Math.ceil((Date.parse(`${date}T23:59:59Z`) - Date.now()) / 86_400_000));
+}
+
 function TierBadge({ total }: { total: number }) {
   const { tier, next, progress } = tierFor(total);
   return (
@@ -28,7 +32,7 @@ function TierBadge({ total }: { total: number }) {
         <span className="tier-name" style={{ background: tier.color }}>
           {tier.name}
         </span>
-        <span className="tier-next">{next ? `${(next.at - total).toLocaleString()} pts to ${next.name}` : "Top tier"}</span>
+        <span className="tier-next">{next ? `${(next.at - total).toLocaleString()} SP to ${next.name}` : "Top tier"}</span>
       </div>
       <div className="tier-bar">
         <div style={{ width: `${Math.round(progress * 100)}%`, background: tier.color }} />
@@ -37,7 +41,7 @@ function TierBadge({ total }: { total: number }) {
   );
 }
 
-function ProfileCard({ profile, onRename, wallet }: { profile: Profile; onRename: (name: string) => void; wallet: WalletProps }) {
+function ProfileCard({ profile, onRename, wallet, season }: { profile: Profile; onRename: (name: string) => void; wallet: WalletProps; season: SeasonInfo | null }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(profile.name);
   return (
@@ -92,11 +96,32 @@ function ProfileCard({ profile, onRename, wallet }: { profile: Profile; onRename
       )}
       {wallet.error && <div className="err">{wallet.error}</div>}
       <div className="lb-section">
-        <div className="lb-h">
-          Season {SEASON.id} · {SEASON.name}
-          <span className="pill live">LIVE</span>
-        </div>
-        <TierBadge total={profile.stats.totalScore} />
+        {season && season.number > 0 ? (
+          <div className="lb-h">
+            Season {season.number} · {season.name}
+            <span className="pill live">{daysUntil(season.endsOn)}D LEFT</span>
+          </div>
+        ) : (
+          <div className="lb-h">
+            Preseason
+            <span className="pill muted">{season ? `S${season.next.number} STARTS ${season.next.startsOn}` : "OFFLINE"}</span>
+          </div>
+        )}
+        {wallet.auth && wallet.me?.season && season && season.number > 0 ? (
+          <>
+            <TierBadge total={wallet.me.season.points} />
+            <div className="hint">
+              <b>{wallet.me.season.points.toLocaleString()} SP</b>
+              {wallet.me.season.rank ? ` · #${wallet.me.season.rank} this season` : " · finish a ranked run to join the standings"}
+            </div>
+          </>
+        ) : (
+          <div className="hint">
+            {wallet.auth
+              ? "Ranked runs earn Season Points once the season starts."
+              : "Sign in with your wallet to climb the season ladder. Your first 5 ranked runs each day earn Season Points."}
+          </div>
+        )}
         <div className="statgrid">
           <div>
             <b>{profile.stats.runs}</b>runs
@@ -207,6 +232,20 @@ function PlayCard({
           <div>
             <span className="k">Market</span> {m ? `${m.volatility}${m.sectorsUp.length ? ` · ${m.sectorsUp.join(", ")} up` : ""}${m.sectorsDown.length ? ` · ${m.sectorsDown.join(", ")} down` : ""}` : "…"}
           </div>
+          {daily && daily.assets.length > 0 && (
+            <div className="tape" title={daily.source === "chainlink" ? "Chainlink price feeds on Robinhood Chain, 24h to 00:00 UTC" : "Test prices"}>
+              {daily.assets.map((a) => {
+                const pct = a.price24hAgo > 0 ? ((a.price - a.price24hAgo) / a.price24hAgo) * 100 : 0;
+                return (
+                  <span key={a.symbol} className={pct > 0.005 ? "up" : pct < -0.005 ? "down" : "flat"}>
+                    {a.symbol} {pct > 0 ? "▲" : pct < 0 ? "▼" : "•"}
+                    {Math.abs(pct).toFixed(1)}%
+                  </span>
+                );
+              })}
+              <span className="src">{daily.source === "chainlink" ? "LIVE · CHAINLINK" : "TEST PRICES"}</span>
+            </div>
+          )}
           <TraderPicker trader={trader} onPick={onTrader} locked />
           <div className="hint">
             {!daily?.online
@@ -253,11 +292,42 @@ function PlayCard({
   );
 }
 
-function Events({ profile, daily }: { profile: Profile; daily: Daily | null }) {
+function Events({ profile, daily, season, granted, signedIn }: { profile: Profile; daily: Daily | null; season: SeasonInfo | null; granted: string[]; signedIn: boolean }) {
   const goals = COSMETICS.filter((c) => c.unlock.kind === "stat");
   return (
     <div className="lb-panel">
       <div className="lb-panel-title">Events</div>
+      {season && season.number > 0 ? (
+        season.events.map((e) => {
+          const done = !!e.goal && granted.includes(e.goal.item);
+          return (
+            <div key={e.id} className={`event ${e.kind === "market" ? "hot" : ""}`}>
+              <div className="event-h">
+                {e.name} <span className={`pill ${e.kind === "market" ? "live" : "alt"}`}>{e.kind === "market" ? "TODAY'S MARKET" : `UNTIL ${e.endsOn}`}</span>
+              </div>
+              <div className="event-b">{e.text}</div>
+              {e.goal && (
+                <div className={`goal ${done ? "done" : ""}`}>
+                  <div className="goal-t">
+                    <b>{e.goal.text}</b>
+                    <span>Unlocks a Season {season.number} locker item{signedIn ? "" : " (sign in)"}</span>
+                  </div>
+                  <span className="goal-p">{done ? "✓" : "🔒"}</span>
+                </div>
+              )}
+            </div>
+          );
+        })
+      ) : (
+        <div className="event">
+          <div className="event-h">
+            Season {season?.next.number ?? 1} <span className="pill muted">SOON</span>
+          </div>
+          <div className="event-b">
+            {season ? `Season ${season.next.number} (${season.next.name}) starts ${season.next.startsOn}. ` : ""}Weekly events, market events from real prices, tier rewards and public standings.
+          </div>
+        </div>
+      )}
       <div className="event hot">
         <div className="event-h">
           Daily Market <span className="pill live">TODAY</span>
@@ -286,7 +356,8 @@ function Events({ profile, daily }: { profile: Profile; daily: Daily | null }) {
   );
 }
 
-function Locker({ profile, onEquip }: { profile: Profile; onEquip: (slot: Slot, id: string) => void }) {
+function Locker({ profile, onEquip, granted, seasonNumber }: { profile: Profile; onEquip: (slot: Slot, id: string) => void; granted: string[]; seasonNumber: number }) {
+  const all = [...COSMETICS, ...seasonCosmetics(seasonNumber)];
   return (
     <div className="lb-panel wide">
       <div className="lb-panel-title">Locker</div>
@@ -294,8 +365,8 @@ function Locker({ profile, onEquip }: { profile: Profile; onEquip: (slot: Slot, 
         <div key={slot} className="slot">
           <div className="lb-h">{SLOT_NAMES[slot]}</div>
           <div className="items">
-            {COSMETICS.filter((c) => c.slot === slot).map((c) => {
-              const open = isUnlocked(c, profile.stats);
+            {all.filter((c) => c.slot === slot).map((c) => {
+              const open = isUnlocked(c, profile.stats, granted);
               const on = profile.loadout[slot] === c.id;
               return (
                 <button
@@ -304,11 +375,12 @@ function Locker({ profile, onEquip }: { profile: Profile; onEquip: (slot: Slot, 
                   className={`item ${on ? "on" : ""} ${open ? "" : "locked"}`}
                   disabled={!open}
                   onClick={() => onEquip(slot, c.id)}
-                  title={open ? c.name : c.unlock.kind === "stat" ? c.unlock.label : ""}
+                  title={open ? c.name : c.unlock.kind !== "free" ? c.unlock.label : ""}
                 >
                   <span className="swatch big" style={{ background: c.alt && slot !== "chips" ? `linear-gradient(135deg, ${c.color} 60%, ${c.alt} 60%)` : c.color }} />
                   <span className="item-n">{c.name}</span>
-                  {!open && c.unlock.kind === "stat" && <span className="item-l">🔒 {c.unlock.label}</span>}
+                  {!open && c.unlock.kind !== "free" && <span className="item-l">🔒 {c.unlock.label}</span>}
+                  {c.unlock.kind === "season" && <span className="item-s">S{c.unlock.season}</span>}
                   {on && <span className="item-eq">EQUIPPED</span>}
                 </button>
               );
@@ -320,7 +392,33 @@ function Locker({ profile, onEquip }: { profile: Profile; onEquip: (slot: Slot, 
   );
 }
 
-function Standings({ profile, daily }: { profile: Profile; daily: Daily | null }) {
+function SeasonBoard({ season, me }: { season: SeasonInfo | null; me: string | null }) {
+  const [board, setBoard] = useState<{ final: boolean; total: number; rows: SeasonRow[] } | null | "loading">("loading");
+  useEffect(() => {
+    if (!season) return setBoard(null);
+    void fetchSeasonStandings(season.number).then(setBoard);
+  }, [season]);
+  if (!season || season.number === 0) return <div className="hint">The season ladder opens with Season {season?.next.number ?? 1}{season ? ` on ${season.next.startsOn}` : ""}.</div>;
+  if (board === "loading") return <div className="hint">Loading…</div>;
+  if (!board) return <div className="hint">Season standings appear here once the game server is connected.</div>;
+  if (board.rows.length === 0) return <div className="hint">No Season Points yet. Finish a ranked run to take #1.</div>;
+  return (
+    <table className="board">
+      <tbody>
+        {board.rows.map((r) => (
+          <tr key={r.rank} className={me && r.address === me.toLowerCase() ? "me" : ""}>
+            <td>#{r.rank}</td>
+            <td>{r.who}</td>
+            <td>{r.tier}</td>
+            <td className="num">{r.points.toLocaleString()} SP</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function Standings({ profile, daily, season, me }: { profile: Profile; daily: Daily | null; season: SeasonInfo | null; me: string | null }) {
   const [rows, setRows] = useState<StandingRow[] | null | "loading">("loading");
   useEffect(() => {
     if (!daily) return;
@@ -330,6 +428,8 @@ function Standings({ profile, daily }: { profile: Profile; daily: Daily | null }
   return (
     <div className="lb-panel">
       <div className="lb-panel-title">Standings</div>
+      <div className="lb-h">{season && season.number > 0 ? `Season ${season.number} · ${season.name}` : "Season"}</div>
+      <SeasonBoard season={season} me={me} />
       <div className="lb-h">Daily Market · {daily?.date ?? "…"}</div>
       {rows === "loading" ? (
         <div className="hint">Loading…</div>
@@ -389,9 +489,15 @@ export function Lobby({
 }) {
   const [tab, setTab] = useState<Tab>("play");
   const [daily, setDaily] = useState<Daily | null>(null);
+  const [season, setSeason] = useState<SeasonInfo | null>(null);
   useEffect(() => {
-    void fetchDaily().then(setDaily);
+    void fetchDaily().then((d) => {
+      setDaily(d);
+      // Season events read today's market, so ask once the day's seed exists.
+      void fetchSeason().then(setSeason);
+    });
   }, []);
+  const granted = wallet.me?.items ?? [];
 
   return (
     <div className="lobby">
@@ -421,7 +527,7 @@ export function Lobby({
 
       {tab === "play" && (
         <>
-          <ProfileCard profile={profile} wallet={wallet} onRename={(name) => onProfile({ ...profile, name })} />
+          <ProfileCard profile={profile} wallet={wallet} season={season} onRename={(name) => onProfile({ ...profile, name })} />
           <div className="showcase-label">
             <div className="sc-name">{TRADERS[profile.trader]!.name}</div>
             <div className="sc-sub">
@@ -439,9 +545,16 @@ export function Lobby({
           />
         </>
       )}
-      {tab === "events" && <Events profile={profile} daily={daily} />}
-      {tab === "locker" && <Locker profile={profile} onEquip={(slot, id) => onProfile({ ...profile, loadout: { ...profile.loadout, [slot]: id } })} />}
-      {tab === "standings" && <Standings profile={profile} daily={daily} />}
+      {tab === "events" && <Events profile={profile} daily={daily} season={season} granted={granted} signedIn={!!wallet.auth} />}
+      {tab === "locker" && (
+        <Locker
+          profile={profile}
+          granted={granted}
+          seasonNumber={Math.max(season?.number ?? 0, ...granted.map((g) => Number(/^s(\d+)_/.exec(g)?.[1] ?? 0)))}
+          onEquip={(slot, id) => onProfile({ ...profile, loadout: { ...profile.loadout, [slot]: id } })}
+        />
+      )}
+      {tab === "standings" && <Standings profile={profile} daily={daily} season={season} me={wallet.auth?.address ?? null} />}
     </div>
   );
 }

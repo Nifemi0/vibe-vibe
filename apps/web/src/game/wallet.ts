@@ -79,11 +79,22 @@ export async function signIn(): Promise<Auth> {
   return auth;
 }
 
+export interface MySeason {
+  season: number;
+  points: number;
+  rank: number | null;
+  tier: string;
+}
+
 export interface Me {
   address: string;
   vibe: number;
   /** Highest Ascension this player may pick for a ranked run. */
   ascensionUnlocked: number;
+  /** This season's Season Points and place (null if the server didn't answer). */
+  season: MySeason | null;
+  /** Locker items earned on the server (season tiers, events, finishes). */
+  items: string[];
 }
 
 /** Check a stored session; returns null (and forgets it) when it has expired. */
@@ -91,7 +102,11 @@ export async function fetchMe(auth: Auth): Promise<Me | null> {
   try {
     const me = await call<{ address: string; vibe: number | { balance: number }; ascensionUnlocked?: number }>("GET", "/me", auth.token);
     const vibe = typeof me.vibe === "number" ? me.vibe : (me.vibe?.balance ?? 0);
-    return { address: me.address, vibe, ascensionUnlocked: me.ascensionUnlocked ?? 0 };
+    const [season, locker] = await Promise.all([
+      call<MySeason>("GET", "/me/season", auth.token).catch(() => null),
+      call<{ items: { id: string }[] }>("GET", "/me/locker", auth.token).catch(() => null),
+    ]);
+    return { address: me.address, vibe, ascensionUnlocked: me.ascensionUnlocked ?? 0, season, items: locker?.items.map((i) => i.id) ?? [] };
   } catch (e) {
     if (e instanceof ApiError && e.status === 401) {
       saveAuth(null);

@@ -1761,3 +1761,38 @@ input {
     max-width: 180px;
   }
 }
+
+/* --- Phase 4: real market tape, season items, own row on the board ------------ */
+.tape {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 6px 0 2px;
+  font-size: 12px;
+  font-weight: 800;
+}
+.tape .up {
+  color: #1f9e5a;
+}
+.tape .down {
+  color: #d8452f;
+}
+.tape .flat {
+  color: #8a8478;
+}
+.tape .src {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: #8a8478;
+}
+.item-s {
+  position: absolute;
+  bottom: 6px;
+  right: 8px;
+  font-size: 10px;
+  font-weight: 900;
+  color: #7a4a10;
+}
+.board tr.me td {
+  background: rgba(255, 207, 58, 0.25);
+}

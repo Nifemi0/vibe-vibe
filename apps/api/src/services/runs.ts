@@ -22,6 +22,7 @@ import { badRequest, conflict, forbidden, HttpError, notFound } from "../errors.
 import type { PriceSource } from "../market/priceSource.js";
 import { utcDate } from "../time.js";
 import { ensureDailySeed, getDailySeed } from "./seeds.js";
+import { awardRunSeason, type SeasonAward } from "./seasons.js";
 import { awardRunVibe } from "./vibe.js";
 
 /** Acts in a run (The Trading Floor, The Dark Pool, The Liquidation Core). */
@@ -223,9 +224,9 @@ export async function startRun(
       seed: daily.seed, mode: "daily", trader: "bull", ascension: 0, modifiers: daily.modifiers, acts: ACTS_AVAILABLE, entropy: "server",
     };
     const ins = await db.query(
-      `INSERT INTO runs (player_id, mode, daily_date, config, rules_version, secret) VALUES ($1, 'daily', $2, $3, $4, $5)
+      `INSERT INTO runs (player_id, mode, daily_date, config, rules_version, secret, created_at) VALUES ($1, 'daily', $2, $3, $4, $5, $6)
        ON CONFLICT (player_id, daily_date) WHERE mode = 'daily' DO NOTHING RETURNING *`,
-      [playerId, date, JSON.stringify(config), RULES_VERSION, secret],
+      [playerId, date, JSON.stringify(config), RULES_VERSION, secret, now],
     );
     if (ins.rows[0]) return { run: toRecord(ins.rows[0]), resumed: false, actions: [] };
     const existing = await db.query("SELECT * FROM runs WHERE player_id = $1 AND mode = 'daily' AND daily_date = $2", [playerId, date]);
@@ -239,9 +240,9 @@ export async function startRun(
       if (!up.resumable) {
         const fresh = await db.query(
           `UPDATE runs SET status = 'active', reject_reason = NULL, rules_version = $2, secret = $3, actions = NULL, action_count = NULL,
-             state = NULL, config = $4, created_at = now(), last_action_at = NULL
+             state = NULL, config = $4, created_at = $5, last_action_at = NULL
            WHERE id = $1 RETURNING *`,
-          [rec.id, RULES_VERSION, secret, JSON.stringify(config)],
+          [rec.id, RULES_VERSION, secret, JSON.stringify(config), now],
         );
         return { run: toRecord(fresh.rows[0]), resumed: false, actions: [] };
       }
@@ -280,8 +281,8 @@ export async function startRun(
       [playerId, RULES_VERSION, RULES_CHANGED],
     );
     const ins = await c.query(
-      `INSERT INTO runs (player_id, mode, config, rules_version, secret) VALUES ($1, 'free', $2, $3, $4) RETURNING *`,
-      [playerId, JSON.stringify(config), RULES_VERSION, ranked ? secret : null],
+      `INSERT INTO runs (player_id, mode, config, rules_version, secret, created_at) VALUES ($1, 'free', $2, $3, $4, $5) RETURNING *`,
+      [playerId, JSON.stringify(config), RULES_VERSION, ranked ? secret : null, now],
     );
     return { run: toRecord(ins.rows[0]), resumed: false, actions: [] };
   });
@@ -291,6 +292,8 @@ export interface SubmitResult {
   run: RunRecord;
   summary: RunSummary;
   vibeAwarded: number;
+  /** Season Points and locker items this run earned (ranked runs only). */
+  season?: SeasonAward;
 }
 
 type RunRow = Record<string, any>;
@@ -413,7 +416,11 @@ export async function submitRun(
   const prev = done.rows[0];
   if (prev && prev.player_id === playerId && prev.status === "verified" && sameLog(prev.actions, body.actions)) {
     const v = await db.query("SELECT COALESCE(SUM(amount), 0)::int AS n FROM vibe_ledger WHERE player_id = $1 AND ref = $2 AND reason = 'run'", [playerId, runId]);
-    return { run: toRecord(prev), summary: prev.result as RunSummary, vibeAwarded: v.rows[0].n as number };
+    const sp = await db.query("SELECT season, amount, detail FROM season_points WHERE idempotency_key = $1", [`run:${runId}`]);
+    const season: SeasonAward | undefined = sp.rows[0]
+      ? { season: sp.rows[0].season, points: sp.rows[0].amount, lines: sp.rows[0].detail?.lines ?? [], items: sp.rows[0].detail?.items ?? [] }
+      : undefined;
+    return { run: toRecord(prev), summary: prev.result as RunSummary, vibeAwarded: v.rows[0].n as number, ...(season ? { season } : {}) };
   }
 
   await refuseIfStale(db, playerId, runId);
@@ -489,8 +496,10 @@ async function finalize(
     [row.id, now, JSON.stringify(actions), actions.length, summary.status, summary.score, summary.floorsCleared, JSON.stringify(summary), summary.checksum],
   );
   // Practice runs (custom or past seeds) never earn VIBE.
-  const vibeAwarded = config.entropy === "server" ? await awardRunVibe(c, row.player_id, row.id, summary, now, config.ascension) : 0;
-  return { run: toRecord(upd.rows[0]), summary, vibeAwarded };
+  if (config.entropy !== "server") return { run: toRecord(upd.rows[0]), summary, vibeAwarded: 0 };
+  const vibeAwarded = await awardRunVibe(c, row.player_id, row.id, summary, now, config.ascension);
+  const season = await awardRunSeason(c, row, summary, now);
+  return { run: toRecord(upd.rows[0]), summary, vibeAwarded, season };
 }
 
 export async function dailyLeaderboard(db: Queryable, date: string, limit = 100, offset = 0) {
