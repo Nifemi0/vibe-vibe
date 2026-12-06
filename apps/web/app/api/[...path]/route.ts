@@ -4,6 +4,9 @@ import type { FastifyInstance } from "fastify";
  * Serves apps/api from the web app's own origin at /api/*, so one Vercel project (and one
  * Deployment Protection setting) covers both. Turned on by DATABASE_URL; the web app sets
  * NEXT_PUBLIC_API_URL=/api to use it. Migrations run at build time (see vercel.json).
+ *
+ * On Vercel it only serves Production: preview builds of any branch get the same DATABASE_URL
+ * from the Neon integration, and must not read or write the live database.
  */
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -31,7 +34,8 @@ async function getApp(): Promise<FastifyInstance> {
 }
 
 async function handle(req: Request, ctx: { params: Promise<{ path: string[] }> }): Promise<Response> {
-  if (!process.env.DATABASE_URL) {
+  const vercelEnv = process.env.VERCEL_ENV;
+  if (!process.env.DATABASE_URL || (vercelEnv && vercelEnv !== "production")) {
     return Response.json({ error: "no_api", message: "The game server isn't configured" }, { status: 503 });
   }
   const { path } = await ctx.params;
@@ -40,6 +44,11 @@ async function handle(req: Request, ctx: { params: Promise<{ path: string[] }> }
   req.headers.forEach((v, k) => {
     headers[k] = v;
   });
+  // Rate limits key on the client IP. Use the address Vercel's edge saw, never a client-sent
+  // X-Forwarded-For chain, so nobody can spoof their way into a fresh bucket.
+  const clientIp = req.headers.get("x-vercel-forwarded-for") ?? req.headers.get("x-real-ip");
+  if (clientIp) headers["x-forwarded-for"] = clientIp.split(",")[0]!.trim();
+  else delete headers["x-forwarded-for"];
   const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.text();
   const app = await getApp();
   const res = await app.inject({
