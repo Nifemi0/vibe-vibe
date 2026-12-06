@@ -1,6 +1,6 @@
 import { clone } from "./clone.js";
 import { cardStats, cardTags, getCard, rewardPool } from "./content/cards.js";
-import { ENCOUNTERS, getEnemy } from "./content/enemies.js";
+import { ENCOUNTERS } from "./content/enemies.js";
 import { EVENTS, REGULAR_EVENTS } from "./content/events.js";
 import { DROPPABLE_RELICS, getTrader } from "./content/relics.js";
 import {

@@ -267,7 +267,7 @@ function PlayCard({
           <TraderPicker trader={trader} onPick={onTrader} locked />
           <div className="hint">
             {!daily?.online
-              ? "Offline practice seed. Connect the game server for the real daily board."
+              ? "Practice dungeon. The game server is offline, so this run won't count for the daily board."
               : ranked
                 ? "Everyone plays the same dungeon today as The Bull. One ranked attempt per day."
                 : "Everyone plays the same dungeon today as The Bull. Sign in to rank your run."}
@@ -290,7 +290,7 @@ function PlayCard({
             <div className="hint">Win a ranked run at Ascension {maxAsc} to unlock Ascension {maxAsc + 1}.</div>
           )}
           {asc === 0 ? (
-            <div className="hint">Random seed. Each Ascension level adds a rule and keeps the ones below it.</div>
+            <div className="hint">A new random dungeon every run. Each Ascension level adds a rule and keeps the ones below it.</div>
           ) : (
             <ul className="asc-rules">
               {rules.map((r, i) => (
@@ -361,7 +361,7 @@ function Events({ profile, daily, season, granted, signedIn }: { profile: Profil
           Daily Market <span className="pill live">TODAY</span>
         </div>
         <div className="event-b">
-          A fresh dungeon built from today's market moves{daily && !daily.online ? " (offline seed)" : ""}. One shared seed, one leaderboard.
+          A fresh dungeon built from today's market moves{daily && !daily.online ? " (offline practice)" : ""}. Everyone gets the same dungeon, one leaderboard.
         </div>
       </div>
       <div className="lb-h">Challenges</div>

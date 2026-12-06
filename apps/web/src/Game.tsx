@@ -145,7 +145,8 @@ export function Game() {
 
   // ?debug=1 exposes an autoplay hook for automated play-tests (uses the engine's own bot).
   useEffect(() => {
-    if (!new URLSearchParams(window.location.search).has("debug")) return;
+    // Never on sealed (ranked) runs: those must be played by hand.
+    if (!new URLSearchParams(window.location.search).has("debug") || isSealed(run.config)) return;
     const rng = seedRng(run.config.seed, "ui-bot");
     (window as unknown as { __degen: unknown }).__degen = {
       phase: run.phase,
@@ -405,7 +406,6 @@ export function Game() {
             pixelated={pixelated}
             onTogglePixel={() => setPixelated((p) => !p)}
             onLobby={() => setScreen("lobby")}
-            actions={state.log.length}
           />
           {run.phase === "combat" && run.combat && (
             <CombatHud

@@ -8,7 +8,7 @@ import { Facets } from "./lowpoly";
 import { character } from "./characters";
 import { poseRig, Rig, useRigMaterial, type RigRefs } from "./Enemies";
 
-const SYMBOLS = ["HOOD", "TSLA", "NVDA", "AAPL", "AMZN", "COIN", "MSTR", "PLTR", "META", "AMD", "ETH", "BTC", "SOL", "VIBE"];
+const SYMBOLS = ["HOOD", "TSLA", "NVDA", "AAPL", "AMZN", "COIN", "MSTR", "PLTR", "META", "AMD", "ETH", "BTC", "SOL"];
 
 interface Quote {
   sym: string;
@@ -19,6 +19,10 @@ interface Quote {
 function makeQuotes(): Quote[] {
   return SYMBOLS.map((sym) => ({ sym, price: 20 + Math.random() * 480, change: (Math.random() - 0.55) * 8 }));
 }
+
+// One tape shared by every board, so the same symbol never shows two different prices.
+let sharedQuotes: Quote[] | null = null;
+const tape = () => (sharedQuotes ??= makeQuotes());
 
 /** A scrolling LED ticker board. Purely decorative: it doesn't read the market seed (yet). */
 function TickerBoard({
@@ -38,7 +42,7 @@ function TickerBoard({
   rotation?: [number, number, number];
   speed?: number;
 }) {
-  const quotes = useRef<Quote[]>(makeQuotes());
+  const quotes = useRef<Quote[]>(tape());
   const offset = useRef(Math.random() * 1000);
   const lastDraw = useRef(0);
   const { canvas, texture } = useMemo(() => {

@@ -8,14 +8,12 @@ export function TopBar({
   pixelated,
   onTogglePixel,
   onLobby,
-  actions,
 }: {
   run: RunState;
   theme: ActTheme;
   pixelated: boolean;
   onTogglePixel: () => void;
   onLobby: () => void;
-  actions: number;
 }) {
   return (
     <div className="topbar">
@@ -43,9 +41,6 @@ export function TopBar({
         })}
       </div>
       <div className="tb-right">
-        <span className="seed" title={`${actions} actions logged for replay`}>
-          seed {run.config.seed}
-        </span>
         <AudioToggles />
         <button type="button" className={`retro ${pixelated ? "" : "off"}`} title="Retro pixel look" aria-pressed={pixelated} onClick={onTogglePixel}>
           <span className="full">{pixelated ? "Retro on" : "Retro off"}</span>
