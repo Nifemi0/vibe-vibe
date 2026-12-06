@@ -154,6 +154,7 @@ function PlayCard({
   busy,
   trader,
   onTrader,
+  maxAsc,
 }: {
   daily: Daily | null;
   onPlay: (cfg: RunConfig) => void;
@@ -161,9 +162,12 @@ function PlayCard({
   busy: boolean;
   trader: TraderId;
   onTrader: (t: TraderId) => void;
+  /** Highest Ascension open to this player (ranked runs unlock one level per win). */
+  maxAsc: number;
 }) {
   const [mode, setMode] = useState<"daily" | "free">("daily");
-  const [asc, setAsc] = useState(0);
+  const [ascPick, setAsc] = useState(0);
+  const asc = Math.min(ascPick, maxAsc);
   const start = () => {
     if (mode === "daily" && daily) onPlay({ ...freeRunConfig(daily.seed), mode: "daily", modifiers: daily.modifiers });
     else onPlay({ ...freeRunConfig(newSeed()), ascension: asc, trader });
@@ -217,14 +221,17 @@ function PlayCard({
           <TraderPicker trader={trader} onPick={onTrader} locked={false} />
           <div className="asc">
             <span className="k">Ascension</span>
-            <button type="button" onClick={() => setAsc((a) => Math.max(0, a - 1))}>
+            <button type="button" onClick={() => setAsc(Math.max(0, asc - 1))}>
               −
             </button>
             <b>{asc}</b>
-            <button type="button" onClick={() => setAsc((a) => Math.min(MAX_ASCENSION, a + 1))}>
+            <button type="button" disabled={asc >= maxAsc} onClick={() => setAsc(Math.min(maxAsc, asc + 1))}>
               +
             </button>
           </div>
+          {ranked && maxAsc < MAX_ASCENSION && (
+            <div className="hint">Win a ranked run at Ascension {maxAsc} to unlock Ascension {maxAsc + 1}.</div>
+          )}
           {asc === 0 ? (
             <div className="hint">Random seed. Each Ascension level adds a rule and keeps the ones below it.</div>
           ) : (
@@ -425,6 +432,7 @@ export function Lobby({
             daily={daily}
             onPlay={onPlay}
             ranked={!!wallet.auth}
+            maxAsc={wallet.auth ? (wallet.me?.ascensionUnlocked ?? 0) : MAX_ASCENSION}
             busy={wallet.busy}
             trader={profile.trader}
             onTrader={(t) => onProfile({ ...profile, trader: t })}

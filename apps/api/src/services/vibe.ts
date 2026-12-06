@@ -12,7 +12,7 @@ export const VIBE_RULES = {
   winBonus: 20,
   /** Extra per Ascension level on a win (design: +10 per level). */
   perAscensionWin: 10,
-  /** Only the first N finished runs per player per UTC day earn run VIBE. */
+  /** Only the first N ranked runs a player starts each UTC day (finished or abandoned) can earn run VIBE. */
   runsPerDay: 5,
   daily: {
     first: 1000,
@@ -79,6 +79,16 @@ export async function awardRunVibe(q: Queryable, playerId: number, runId: string
     [playerId, day],
   );
   if ((counted.rows[0].n as number) >= VIBE_RULES.runsPerDay) return 0;
+  // Restarting is not free: every ranked run started that day takes one of the day's slots,
+  // finished or not, so re-rolling Free Runs until a lucky start can't farm VIBE.
+  const slot = await q.query(
+    `SELECT count(*)::int AS n FROM runs r, runs me
+     WHERE me.id = $2 AND r.player_id = $1 AND r.secret IS NOT NULL
+       AND r.created_at >= date_trunc('day', me.created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+       AND r.created_at <= me.created_at`,
+    [playerId, runId],
+  );
+  if ((slot.rows[0]?.n as number | undefined ?? 0) > VIBE_RULES.runsPerDay) return 0;
   const ok = await award(q, playerId, amount, "run", runId, `run:${runId}`, now);
   return ok ? amount : 0;
 }

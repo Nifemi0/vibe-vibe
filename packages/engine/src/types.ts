@@ -368,10 +368,11 @@ export interface RunState {
 export type Action =
   | { type: "pick_bonus"; index: number }
   | { type: "choose_node"; nodeId: string; entropy?: string }
-  | { type: "play_card"; uid: number; target?: number; positionId?: number }
+  /** `entropy`: only on gamble cards in sealed runs (see needsEntropy). */
+  | { type: "play_card"; uid: number; target?: number; positionId?: number; entropy?: string }
   | { type: "shift_leverage"; dir: "up" | "down" }
   /** Lucky Dice (The Degen): once per fight, re-roll one enemy's intent. */
-  | { type: "reroll_intent"; target: number }
+  | { type: "reroll_intent"; target: number; entropy?: string }
   | { type: "end_turn"; entropy?: string }
   | { type: "pick_card_reward"; index: number | null }
   | { type: "rest_heal" }

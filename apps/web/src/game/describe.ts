@@ -126,7 +126,8 @@ export function intentLabel(c: CombatState, e: EnemyState, relics: readonly stri
 }
 
 export function nextMoveName(run: RunState, e: EnemyState): string | null {
-  if (intentHidden(run.relics, e)) return null;
+  // Dark Pool orders pick each move fresh, so there is no "next" to tip off.
+  if (getEnemy(e.defId).hiddenIntent) return null;
   return run.relics.includes("insider_tip") ? upcomingMove(e) : null;
 }
 

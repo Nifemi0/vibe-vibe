@@ -211,7 +211,7 @@ export function useGame(initialSeed?: string) {
     if (busy.current) return; // a commit is in flight; moves must stay in order
     const { run, log } = shadow.current;
     const s = sealer.current;
-    const sealed = !!s && needsEntropy(run.config, action);
+    const sealed = !!s && needsEntropy(run, action);
     // Check the move locally first so illegal moves get the engine's message, not a server error.
     let next: RunState;
     try {

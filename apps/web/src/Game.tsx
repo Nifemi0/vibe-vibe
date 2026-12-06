@@ -64,11 +64,16 @@ export function Game() {
     return q.has("seed") || q.has("fight") ? "run" : "lobby";
   });
   const recorded = useRef<string | null>(null);
+  /** A `?fight=` practice fight: a stacked deck dropped into one encounter, so it never counts for the profile. */
+  const practiceFight = useRef(false);
   // Practice fights start a beat after mount, once the 3D scene is up (labels mount inside it).
   useEffect(() => {
     const practice = readPractice();
     if (!practice) return;
-    const t = setTimeout(() => game.newRun({ ...game.state.run.config, ...practice.config }, { fight: practice.fight }), 400);
+    const t = setTimeout(() => {
+      practiceFight.current = true;
+      game.newRun({ ...game.state.run.config, ...practice.config }, { fight: practice.fight });
+    }, 400);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -134,6 +139,7 @@ export function Game() {
   // Fold each finished run into the local profile exactly once.
   useEffect(() => {
     if (run.phase !== "gameover" && run.phase !== "victory") return;
+    if (practiceFight.current) return;
     const key = `${run.config.seed}:${run.actionCount}:${state.log.length}`;
     if (recorded.current === key) return;
     recorded.current = key;
@@ -166,6 +172,7 @@ export function Game() {
   const startRun = useCallback(
     async (cfg: RunConfig) => {
       setLobbyError(null);
+      practiceFight.current = false;
       serverRun.current = null;
       setSubmission({ state: "none" });
       if (auth && apiEnabled) {
@@ -364,6 +371,7 @@ export function Game() {
           {run.phase !== "combat" && <PhaseScreen game={game} submission={submission} onRetry={() => {
                 if (isSealed(run.config)) return setScreen("lobby"); // ranked runs are started by the server
                 serverRun.current = null;
+                practiceFight.current = false;
                 setSubmission({ state: "none" });
                 game.newRun(run.config);
               }} onLobby={() => setScreen("lobby")} />}

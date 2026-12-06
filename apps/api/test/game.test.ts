@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createRun, deriveDailySeed, deriveModifiers, hashHex, playBotRun, summarize, withEntropy, type Action, type RunConfig, type RunSummary } from "@degen/engine";
+import { applyAction, botAction, createRun, deriveDailySeed, deriveModifiers, hashHex, needsEntropy, playBotRun, seedRng, summarize, withEntropy, type Action, type RunConfig, type RunSummary } from "@degen/engine";
 import { auth, playRanked, setup, signIn, teardown, type TestCtx } from "./helpers.js";
 import { awardRunVibe, runVibe, VIBE_RULES } from "../src/services/vibe.js";
 import { withTx } from "../src/db/pool.js";
@@ -204,10 +204,11 @@ describe("practice runs", () => {
   });
 });
 
+const fake = (over: Partial<RunSummary> & { bosses?: number }): RunSummary =>
+  ({ status: "gameover", act: 1, floor: 1, floorsCleared: 0, capital: 0, score: 0, actions: 1, checksum: "x", breakdown: {} as never,
+     stats: { bossesKilled: over.bosses ?? 0 } as never, ...over }) as RunSummary;
+
 describe("VIBE rules", () => {
-  const fake = (over: Partial<RunSummary> & { bosses?: number }): RunSummary =>
-    ({ status: "gameover", act: 1, floor: 1, floorsCleared: 0, capital: 0, score: 0, actions: 1, checksum: "x", breakdown: {} as never,
-       stats: { bossesKilled: over.bosses ?? 0 } as never, ...over }) as RunSummary;
 
   it("pays nothing for a run that dies early, and pays for bosses and wins", () => {
     expect(runVibe(fake({ floorsCleared: 1 }))).toBe(0);
@@ -233,16 +234,96 @@ describe("VIBE rules", () => {
   });
 });
 
+async function committedCount(runId: string): Promise<number> {
+  const r = await ctx.db.query("SELECT COALESCE(jsonb_array_length(actions), 0)::int AS n FROM runs WHERE id = $1", [runId]);
+  return r.rows[0].n as number;
+}
+
 describe("traders and acts", () => {
   it("lets Free Runs pick a trader, keeps Daily Runs on The Bull, and plays three acts", async () => {
     const { token } = await signIn(ctx);
-    const free = await startRun(token, { mode: "free", trader: "whale", ascension: 3 });
+    const free = await startRun(token, { mode: "free", trader: "whale" });
     expect(free.statusCode).toBe(201);
-    expect(free.json().run.config).toMatchObject({ trader: "whale", ascension: 3, acts: 3 });
+    expect(free.json().run.config).toMatchObject({ trader: "whale", ascension: 0, acts: 3 });
     expect((await startRun(token, { mode: "free", trader: "nobody" })).statusCode).toBe(400);
     expect((await startRun(token, { mode: "daily", trader: "degen" })).statusCode).toBe(400);
     const rules = (await ctx.app.inject({ method: "GET", url: "/rules" })).json();
     expect(rules.acts).toBe(3);
+  });
+
+  it("seals gamble cards: a Degen's coin flips are committed and get server entropy, and the run verifies", async () => {
+    const { token } = await signIn(ctx);
+    const run = (await startRun(token, { mode: "free", trader: "degen" })).json().run;
+    const play = await playRanked(ctx, token, run, "degen-gambler");
+    const flips = play.log.filter((a) => a.type === "play_card" && "entropy" in a && a.entropy);
+    expect(flips.length).toBeGreaterThan(0);
+    expect(play.submit!.statusCode).toBe(200);
+  });
+
+  it("refuses a gamble card that skips the commit", async () => {
+    const { token } = await signIn(ctx);
+    const run = (await startRun(token, { mode: "free", trader: "degen" })).json().run;
+    const state = createRun(run.config);
+    const log: Action[] = [];
+    const rng = seedRng("degen-cheat", "bot");
+    for (;;) {
+      expect(state.phase).not.toBe("gameover");
+      let a = botAction(state, rng);
+      if (needsEntropy(state, a)) {
+        if (a.type === "play_card") {
+          // A cheating client flips locally instead of committing, then submits.
+          log.push(withEntropy(a, "f".repeat(32)));
+          break;
+        }
+        const from = await committedCount(run.id);
+        const res = await ctx.app.inject({
+          method: "POST", url: `/runs/${run.id}/actions`, headers: auth(token),
+          payload: { from, actions: [...log.slice(from), a] },
+        });
+        expect(res.statusCode).toBe(200);
+        a = withEntropy(a, res.json().entropy);
+      }
+      applyAction(state, a);
+      log.push(a);
+    }
+    const res = await ctx.app.inject({ method: "POST", url: `/runs/${run.id}/submit`, headers: auth(token), payload: { actions: log } });
+    expect(res.statusCode).toBe(422);
+    expect(res.json().message).toMatch(/never committed/);
+  });
+
+  it("unlocks ranked Ascension one level per ranked win; practice runs can pick any level", async () => {
+    const { token } = await signIn(ctx);
+    const me = (await ctx.app.inject({ method: "GET", url: "/me", headers: auth(token) })).json();
+    expect(me.ascensionUnlocked).toBe(0);
+    const locked = await startRun(token, { mode: "free", ascension: 1 });
+    expect(locked.statusCode).toBe(403);
+    expect(locked.json().error).toBe("ascension_locked");
+    // A custom seed is practice (no VIBE), so any level is fine.
+    expect((await startRun(token, { mode: "free", seed: "practice", ascension: 15 })).statusCode).toBe(201);
+    // A practice win unlocks nothing; a ranked win at A0 opens A1, and only A1.
+    const win = (asc: number, entropy: string) =>
+      ctx.db.query(
+        `INSERT INTO runs (player_id, mode, config, rules_version, status, outcome) VALUES ($1, 'free', $2, 'x', 'verified', 'victory')`,
+        [me.playerId, JSON.stringify({ ascension: asc, entropy })],
+      );
+    await win(9, "seed");
+    expect((await ctx.app.inject({ method: "GET", url: "/me", headers: auth(token) })).json().ascensionUnlocked).toBe(0);
+    await win(0, "server");
+    expect((await ctx.app.inject({ method: "GET", url: "/me", headers: auth(token) })).json().ascensionUnlocked).toBe(1);
+    expect((await startRun(token, { mode: "free", ascension: 1 })).statusCode).toBe(201);
+    expect((await startRun(token, { mode: "free", ascension: 2 })).statusCode).toBe(403);
+  });
+
+  it("counts every ranked run started today toward the VIBE run cap, finished or not", async () => {
+    const { token } = await signIn(ctx);
+    const me = (await ctx.app.inject({ method: "GET", url: "/me", headers: auth(token) })).json();
+    // Re-roll six Free Runs (each start abandons the last), then finish the seventh.
+    const ids: string[] = [];
+    for (let i = 0; i < 7; i++) ids.push((await startRun(token, { mode: "free" })).json().run.id);
+    const late = await withTx(ctx.db, (c) => awardRunVibe(c, me.playerId, ids[6]!, fake({ floorsCleared: 10 }), ctx.clock.now));
+    expect(late).toBe(0);
+    const early = await withTx(ctx.db, (c) => awardRunVibe(c, me.playerId, ids[0]!, fake({ floorsCleared: 10 }), ctx.clock.now));
+    expect(early).toBe(VIBE_RULES.base);
   });
 
   it("pays +10 VIBE per Ascension level on a win", () => {
