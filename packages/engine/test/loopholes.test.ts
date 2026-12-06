@@ -107,5 +107,9 @@ describe("Phase 3 loophole fixes", () => {
     expect(run.combat!.enemies.filter((e) => e.alive)).toHaveLength(2);
     // Fake Volume itself doesn't attack, and the new Shill Bot hasn't had a turn yet.
     expect(run.capital).toBe(before);
+    // ...and it opens with the first move of its pattern (none skipped).
+    const bot = run.combat!.enemies[1]!;
+    expect(bot.patternIndex).toBe(1);
+    expect(bot.intent.move).toBe("shill");
   });
 });

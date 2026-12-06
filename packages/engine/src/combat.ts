@@ -382,7 +382,7 @@ function summon(run: RunState, defId: string): void {
     uid, defId, hp, maxHp: hp, block: 0, strength: 0, patternIndex: 0, phase2: false,
     intent: { move: "none" }, alive: true, fled: false,
   };
-  e.intent = turnIntent(run, e);
+  // It sits out this enemy turn; the player turn that follows rolls its first move.
   c.enemies.push(e);
 }
 
