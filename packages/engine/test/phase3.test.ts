@@ -100,7 +100,7 @@ describe("three-act runs", () => {
     expect(run.act).toBe(2);
     expect(run.phase).toBe("map");
     expect(Object.keys(run.map.nodes)[0]!.startsWith("2-")).toBe(true);
-    expect(run.capital).toBe(50); // healed half the missing 40
+    expect(run.capital).toBe(55); // healed half the missing 50
   });
 
   it("A5 halves the heal between acts", () => {
@@ -109,15 +109,15 @@ describe("three-act runs", () => {
     run.reward = { cash: 0, cardChoices: [], relic: null, fromBoss: true };
     run.capital = 30;
     applyAction(run, { type: "leave" });
-    expect(run.capital).toBe(40);
+    expect(run.capital).toBe(43);
   });
 });
 
 describe("ascension", () => {
   it("cuts starting Capital at A6 and A14", () => {
-    expect(createRun(config({ ascension: 5 })).maxCapital).toBe(70);
-    expect(createRun(config({ ascension: 6 })).maxCapital).toBe(65);
-    expect(createRun(config({ ascension: 14 })).maxCapital).toBe(60);
+    expect(createRun(config({ ascension: 5 })).maxCapital).toBe(80);
+    expect(createRun(config({ ascension: 6 })).maxCapital).toBe(75);
+    expect(createRun(config({ ascension: 14 })).maxCapital).toBe(70);
   });
 
   it("adds a Bag at A10", () => {
@@ -125,10 +125,10 @@ describe("ascension", () => {
   });
 
   it("gives bosses more health at A8 and a second wind at A15", () => {
-    expect(bossFight(["great_bear"]).combat!.enemies[0]!.maxHp).toBe(220);
-    expect(bossFight(["great_bear"], { ascension: 8 }).combat!.enemies[0]!.maxHp).toBe(242);
+    expect(bossFight(["great_bear"]).combat!.enemies[0]!.maxHp).toBe(190);
+    expect(bossFight(["great_bear"], { ascension: 8 }).combat!.enemies[0]!.maxHp).toBe(209);
 
-    const run = fightWith({ hand: ["market_order"], cfg: { ascension: 15 }, enemies: [{ defId: "great_bear", hp: 112, maxHp: 220 }] });
+    const run = fightWith({ hand: ["market_order"], cfg: { ascension: 15 }, enemies: [{ defId: "great_bear", hp: 101, maxHp: 190 }] });
     applyAction(run, { type: "play_card", uid: uidOf(run, "market_order") });
     const boss = run.combat!.enemies[0]!;
     expect(boss.phase2).toBe(true);

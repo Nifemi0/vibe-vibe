@@ -21,7 +21,9 @@ import { nextFloat, nextInt, pick, pickWeighted, seedRng, type RngState } from "
 import type { Action, CardInstance, RewardState, RunConfig, RunState, ShopState } from "./types.js";
 
 export const BONUS_OPTIONS = ["capital_15", "rare_card", "cash_100"] as const;
-export const REST_HEAL_SHARE = 0.3;
+export const REST_HEAL_SHARE = 0.35;
+/** Capital healed after every fight you win (below Ascension 6). */
+export const WIN_HEAL = 5;
 export const CARD_PRICES = { common: 50, uncommon: 75, rare: 150 } as const;
 export const RELIC_PRICE = 150;
 export const REMOVE_BASE_PRICE = 75;
@@ -237,7 +239,8 @@ function afterCombatAction(run: RunState): void {
   const choices = cardChoices(run, rng, c.room);
   const relic = c.room === "elite" ? randomRelic(run, rng) : null;
   if (relic) run.relics.push(relic);
-  if (hasRelic(run, "golden_parachute")) run.capital = Math.min(run.maxCapital, run.capital + 6);
+  const heal = (run.config.ascension >= 6 ? 0 : WIN_HEAL) + (hasRelic(run, "golden_parachute") ? 6 : 0);
+  run.capital = Math.min(run.maxCapital, run.capital + heal);
 
   run.reward = { cash, cardChoices: choices, relic, fromBoss: c.room === "boss" } satisfies RewardState;
   run.combat = null;

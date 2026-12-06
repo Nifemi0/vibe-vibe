@@ -15,16 +15,16 @@ describe("run flow", () => {
   it("starts on the bonus screen with the Bull's deck and relic", () => {
     const run = createRun(config());
     expect(run.phase).toBe("bonus");
-    expect(run.capital).toBe(70);
+    expect(run.capital).toBe(80);
     expect(run.deck.map((c) => c.id).sort()).toEqual(
-      ["hedge", "hedge", "hedge", "hedge", "market_order", "market_order", "market_order", "market_order", "open_long", "take_profit"].sort(),
+      ["hedge", "hedge", "hedge", "hedge", "market_order", "market_order", "market_order", "golden_cross", "open_long", "take_profit"].sort(),
     );
     expect(run.relics).toEqual(["lucky_horn"]);
   });
 
   it("applies the starting bonus and lets you enter floor 1", () => {
     const run = step(createRun(config()), { type: "pick_bonus", index: 0 });
-    expect(run.maxCapital).toBe(85);
+    expect(run.maxCapital).toBe(95);
     expect(run.phase).toBe("map");
     const next = step(run, { type: "choose_node", nodeId: availableNodes(run)[0]! });
     expect(next.phase).toBe("combat");
@@ -102,13 +102,13 @@ describe("replay", () => {
 });
 
 describe("rest, shop and events", () => {
-  it("rest heals 30% or upgrades a card", () => {
+  it("rest heals 35% or upgrades a card", () => {
     const run = createRun(config());
     applyAction(run, { type: "pick_bonus", index: 2 });
     run.phase = "rest";
     run.capital = 20;
     const healed = step(run, { type: "rest_heal" });
-    expect(healed.capital).toBe(41);
+    expect(healed.capital).toBe(48);
     const upgraded = step(run, { type: "rest_upgrade", uid: 1 });
     expect(upgraded.deck[0]!.upgraded).toBe(true);
     expect(() => step(upgraded, { type: "rest_upgrade", uid: 1 })).toThrow();

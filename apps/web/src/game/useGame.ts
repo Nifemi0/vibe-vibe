@@ -130,9 +130,9 @@ export function tutorialRun(seed: string): RunState {
   const c = run.combat!;
   const uids = (id: string) => run.deck.filter((x) => x.id === id).map((x) => x.uid);
   const [h1, h2, h3, h4] = uids("hedge");
-  const [m1, m2, m3, m4] = uids("market_order");
+  const [m1, m2, m3] = uids("market_order");
   c.hand = [h1!, uids("open_long")[0]!, m1!, h2!, m2!];
-  c.drawPile = [uids("take_profit")[0]!, m3!, h3!, m4!, h4!];
+  c.drawPile = [uids("take_profit")[0]!, m3!, h3!, uids("golden_cross")[0]!, h4!];
   c.discard = [];
   const bear = c.enemies[0]!;
   bear.hp = bear.maxHp = 40;

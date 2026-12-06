@@ -37,10 +37,10 @@ export const TRADERS: Readonly<Record<string, TraderDef>> = Object.freeze({
   bull: {
     id: "bull",
     name: "The Bull",
-    capital: 70,
+    capital: 80,
     startingRelic: "lucky_horn",
     startingDeck: [
-      "market_order", "market_order", "market_order", "market_order",
+      "market_order", "market_order", "market_order", "golden_cross",
       "hedge", "hedge", "hedge", "hedge",
       "open_long", "take_profit",
     ],
@@ -49,7 +49,7 @@ export const TRADERS: Readonly<Record<string, TraderDef>> = Object.freeze({
   quant: {
     id: "quant",
     name: "The Quant",
-    capital: 64,
+    capital: 72,
     startingRelic: "backtest",
     startingDeck: [
       "market_order", "market_order", "scalp",
@@ -61,7 +61,7 @@ export const TRADERS: Readonly<Record<string, TraderDef>> = Object.freeze({
   degen: {
     id: "degen",
     name: "The Degen",
-    capital: 65,
+    capital: 74,
     startingRelic: "lucky_dice",
     startingDeck: [
       "market_order", "market_order", "market_order", "degen_play",
@@ -73,7 +73,7 @@ export const TRADERS: Readonly<Record<string, TraderDef>> = Object.freeze({
   whale: {
     id: "whale",
     name: "The Whale",
-    capital: 85,
+    capital: 90,
     startingRelic: "whale_wallet",
     startingDeck: [
       "market_order", "market_order", "market_order", "take_profit",
