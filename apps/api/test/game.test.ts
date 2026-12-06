@@ -233,6 +233,24 @@ describe("VIBE rules", () => {
   });
 });
 
+describe("traders and acts", () => {
+  it("lets Free Runs pick a trader, keeps Daily Runs on The Bull, and plays three acts", async () => {
+    const { token } = await signIn(ctx);
+    const free = await startRun(token, { mode: "free", trader: "whale", ascension: 3 });
+    expect(free.statusCode).toBe(201);
+    expect(free.json().run.config).toMatchObject({ trader: "whale", ascension: 3, acts: 3 });
+    expect((await startRun(token, { mode: "free", trader: "nobody" })).statusCode).toBe(400);
+    expect((await startRun(token, { mode: "daily", trader: "degen" })).statusCode).toBe(400);
+    const rules = (await ctx.app.inject({ method: "GET", url: "/rules" })).json();
+    expect(rules.acts).toBe(3);
+  });
+
+  it("pays +10 VIBE per Ascension level on a win", () => {
+    const win = { floorsCleared: 45, status: "victory", stats: { bossesKilled: 3 } } as unknown as RunSummary;
+    expect(runVibe(win, 5) - runVibe(win, 0)).toBe(50);
+  });
+});
+
 describe("daily settlement", () => {
   it("refuses to settle a day that isn't over, skips token runs, and is idempotent", async () => {
     const admin = auth("admin-secret");

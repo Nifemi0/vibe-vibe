@@ -6,6 +6,8 @@ import {
   createRun,
   EngineError,
   MAX_ACTIONS,
+  MAX_ASCENSION,
+  TRADER_IDS,
   needsEntropy,
   NEUTRAL_MODIFIERS,
   RULES_VERSION,
@@ -22,9 +24,9 @@ import { utcDate } from "../time.js";
 import { ensureDailySeed, getDailySeed } from "./seeds.js";
 import { awardRunVibe } from "./vibe.js";
 
-/** Acts available in this build. Bump as Acts 2 and 3 land. */
-export const ACTS_AVAILABLE = 1;
-export const MAX_ASCENSION = 15;
+/** Acts in a run (The Trading Floor, The Dark Pool, The Liquidation Core). */
+export const ACTS_AVAILABLE = 3;
+export { MAX_ASCENSION };
 
 const int = z.number().int().min(-1).max(1_000_000);
 const entropy = z.string().regex(/^[0-9a-f]{32}$/).optional();
@@ -33,6 +35,7 @@ export const actionSchema: z.ZodType<Action> = z.discriminatedUnion("type", [
   z.object({ type: z.literal("choose_node"), nodeId: z.string().max(32), entropy }),
   z.object({ type: z.literal("play_card"), uid: int, target: int.optional(), positionId: int.optional() }),
   z.object({ type: z.literal("shift_leverage"), dir: z.enum(["up", "down"]) }),
+  z.object({ type: z.literal("reroll_intent"), target: int }),
   z.object({ type: z.literal("end_turn"), entropy }),
   z.object({ type: z.literal("pick_card_reward"), index: int.nullable() }),
   z.object({ type: z.literal("rest_heal") }),
@@ -51,6 +54,8 @@ export const startRunSchema = z.object({
   /** Free Run only: replay a past day's Market Seed (unranked). */
   date: z.string().optional(),
   ascension: z.number().int().min(0).max(MAX_ASCENSION).optional(),
+  /** Free Run only: who to play as. Daily Runs are always The Bull, so the board is fair. */
+  trader: z.enum(TRADER_IDS as [string, ...string[]]).optional(),
 });
 export type StartRunInput = z.infer<typeof startRunSchema>;
 
@@ -137,7 +142,9 @@ export async function startRun(
 ): Promise<StartedRun> {
   const secret = randomBytes(32).toString("hex");
   if (input.mode === "daily") {
-    if (input.seed || input.date || input.ascension) throw badRequest("bad_daily", "Daily runs use today's seed at Ascension 0");
+    if (input.seed || input.date || input.ascension || (input.trader && input.trader !== "bull")) {
+      throw badRequest("bad_daily", "Daily runs use today's seed, The Bull and Ascension 0");
+    }
     const date = utcDate(now);
     const daily = await ensureDailySeed(db, date, prices, now);
     const config: RunConfig = {
@@ -169,7 +176,7 @@ export async function startRun(
   // A seed the player chose (or an old daily) can be solved offline, so it is practice only.
   const ranked = !input.seed && !input.date;
   const config: RunConfig = {
-    seed, mode: "free", trader: "bull", ascension: input.ascension ?? 0, modifiers, acts: ACTS_AVAILABLE, entropy: ranked ? "server" : "seed",
+    seed, mode: "free", trader: (input.trader ?? "bull") as RunConfig["trader"], ascension: input.ascension ?? 0, modifiers, acts: ACTS_AVAILABLE, entropy: ranked ? "server" : "seed",
   };
   return withTx(db, async (c) => {
     // One active Free Run at a time: starting another abandons the last.
@@ -371,7 +378,7 @@ async function finalize(
     [row.id, now, JSON.stringify(actions), actions.length, summary.status, summary.score, summary.floorsCleared, JSON.stringify(summary), summary.checksum],
   );
   // Practice runs (custom or past seeds) never earn VIBE.
-  const vibeAwarded = config.entropy === "server" ? await awardRunVibe(c, row.player_id, row.id, summary, now) : 0;
+  const vibeAwarded = config.entropy === "server" ? await awardRunVibe(c, row.player_id, row.id, summary, now, config.ascension) : 0;
   return { run: toRecord(upd.rows[0]), summary, vibeAwarded };
 }
 

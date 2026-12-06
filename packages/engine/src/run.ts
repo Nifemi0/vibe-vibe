@@ -10,6 +10,8 @@ import {
   hasRelic,
   LEVERAGE_CASH_BONUS,
   playCard,
+  rerollIntent,
+  returnStolenRelic,
   shiftLeverage,
   startCombat,
 } from "./combat.js";
@@ -31,8 +33,9 @@ function fail(msg: string): never {
 /** Create a brand new run. Pure function of the config. */
 export function createRun(config: RunConfig): RunState {
   if (config.acts < 1) fail("A run needs at least one act");
-  if (!ENCOUNTERS[1]) fail("Missing Act 1 content");
+  for (let a = 1; a <= config.acts; a++) if (!ENCOUNTERS[a]) fail(`Missing Act ${a} content`);
   const trader = getTrader(config.trader);
+  const capital = trader.capital - (config.ascension >= 6 ? 5 : 0) - (config.ascension >= 14 ? 5 : 0);
   const deck: CardInstance[] = trader.startingDeck.map((id, i) => ({ uid: i + 1, id, upgraded: false }));
   let nextUid = deck.length + 1;
   if (config.ascension >= 10) deck.push({ uid: nextUid++, id: "bag", upgraded: false });
@@ -45,8 +48,8 @@ export function createRun(config: RunConfig): RunState {
     floor: 0,
     map: generateMap(config.seed, 1, config.modifiers, config.ascension),
     currentNode: null,
-    capital: trader.capital,
-    maxCapital: trader.capital,
+    capital,
+    maxCapital: capital,
     cash: 0,
     deck,
     nextUid,
@@ -96,6 +99,7 @@ export function applyAction(run: RunState, action: Action): void {
     case "combat":
       if (action.type === "play_card") playCard(run, action.uid, action.target, action.positionId);
       else if (action.type === "shift_leverage") shiftLeverage(run, action.dir);
+      else if (action.type === "reroll_intent") rerollIntent(run, action.target);
       else if (action.type === "end_turn") endTurn(run, entropy);
       else fail(`${action.type} is not allowed in combat`);
       afterCombatAction(run);
@@ -220,6 +224,7 @@ function afterCombatAction(run: RunState): void {
   }
   if (outcome !== "won") return;
 
+  returnStolenRelic(run);
   const c = run.combat!;
   const node = run.map.nodes[run.currentNode!]!;
   const rng = seedRng(run.config.seed, `reward:${run.act}:${node.id}`);
@@ -230,7 +235,8 @@ function afterCombatAction(run: RunState): void {
 
   const wild = run.config.modifiers.volatility === "wild";
   const base = c.room === "boss" ? 75 : c.room === "elite" ? nextInt(rng, 25, 35) : nextInt(rng, 10, 20);
-  const cash = Math.floor(base * (1 + LEVERAGE_CASH_BONUS[c.leverageIndex]!) * (wild ? 1.25 : 1));
+  const lean = run.config.ascension >= 11 ? 0.8 : 1;
+  const cash = Math.floor(base * (1 + LEVERAGE_CASH_BONUS[c.leverageIndex]!) * (wild ? 1.25 : 1) * lean);
   run.cash += cash;
 
   const choices = cardChoices(run, rng, c.room);
@@ -255,7 +261,8 @@ function cardChoices(run: RunState, rng: RngState, room: "fight" | "elite" | "bo
         : pickWeighted(rng, [
             { item: "common" as const, weight: room === "elite" ? 50 : 60 },
             { item: "uncommon" as const, weight: room === "elite" ? 38 : 32 },
-            { item: "rare" as const, weight: (room === "elite" ? 12 : 8) + (wild ? 5 : 0) },
+            // Deeper acts offer more rares.
+            { item: "rare" as const, weight: (room === "elite" ? 12 : 8) + (wild ? 5 : 0) + (run.act - 1) * 3 },
           ]);
     const pool = rewardPool(run.config.trader, rarity).filter((id) => !picks.includes(id));
     if (pool.length === 0) continue;
@@ -285,7 +292,8 @@ function takeReward(run: RunState, index: number | null): void {
     run.act += 1;
     run.floor = 0;
     run.currentNode = null;
-    run.capital = Math.min(run.maxCapital, run.capital + Math.ceil((run.maxCapital - run.capital) / 2));
+    const share = run.config.ascension >= 5 ? 4 : 2;
+    run.capital = Math.min(run.maxCapital, run.capital + Math.ceil((run.maxCapital - run.capital) / share));
     run.map = generateMap(run.config.seed, run.act, run.config.modifiers, run.config.ascension);
   }
 }
@@ -323,16 +331,21 @@ function makeShop(run: RunState, rng: RngState): ShopState {
     const pool = rewardPool(run.config.trader, rarity).filter((id) => !cards.some((c) => c.id === id));
     if (pool.length === 0) continue;
     const id = pick(rng, pool);
-    const price = Math.round(CARD_PRICES[rarity] * (0.9 + nextFloat(rng) * 0.2));
+    const price = Math.round(CARD_PRICES[rarity] * (0.9 + nextFloat(rng) * 0.2) * priceMult(run));
     cards.push({ id, price, sold: false });
   }
   const relicId = randomRelic(run, rng);
   return {
     cards,
-    relic: relicId ? { id: relicId, price: RELIC_PRICE, sold: false } : null,
-    removePrice: REMOVE_BASE_PRICE + 25 * run.removals,
+    relic: relicId ? { id: relicId, price: Math.round(RELIC_PRICE * priceMult(run)), sold: false } : null,
+    removePrice: Math.round((REMOVE_BASE_PRICE + 25 * run.removals) * priceMult(run)),
     removeUsed: false,
   };
+}
+
+/** A9: shop prices are 10% higher. */
+function priceMult(run: RunState): number {
+  return run.config.ascension >= 9 ? 1.1 : 1;
 }
 
 function shopAction(run: RunState, action: Action): void {

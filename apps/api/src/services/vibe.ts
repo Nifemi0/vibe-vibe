@@ -10,6 +10,8 @@ export const VIBE_RULES = {
   /** Per act boss beaten (was "per act reached", which paid every run at least 5). */
   perActCleared: 5,
   winBonus: 20,
+  /** Extra per Ascension level on a win (design: +10 per level). */
+  perAscensionWin: 10,
   /** Only the first N finished runs per player per UTC day earn run VIBE. */
   runsPerDay: 5,
   daily: {
@@ -30,12 +32,14 @@ export async function award(
   reason: string,
   ref: string | null,
   idempotencyKey: string,
+  /** When the award happened (defaults to the database clock). */
+  at?: Date,
 ): Promise<boolean> {
   if (amount === 0) return false;
   const r = await q.query(
-    `INSERT INTO vibe_ledger (player_id, amount, reason, ref, idempotency_key)
-     VALUES ($1, $2, $3, $4, $5) ON CONFLICT (idempotency_key) DO NOTHING`,
-    [playerId, amount, reason, ref, idempotencyKey],
+    `INSERT INTO vibe_ledger (player_id, amount, reason, ref, idempotency_key, created_at)
+     VALUES ($1, $2, $3, $4, $5, COALESCE($6::timestamptz, now())) ON CONFLICT (idempotency_key) DO NOTHING`,
+    [playerId, amount, reason, ref, idempotencyKey, at ?? null],
   );
   return (r.rowCount ?? 0) > 0;
 }
@@ -54,17 +58,18 @@ export async function history(q: Queryable, playerId: number, limit = 50) {
 }
 
 /** VIBE for finishing a run, before the daily cap. Prices never affect this. */
-export function runVibe(summary: RunSummary): number {
+export function runVibe(summary: RunSummary, ascension = 0): number {
   if (summary.floorsCleared < VIBE_RULES.minFloors) return 0;
-  return VIBE_RULES.base + summary.stats.bossesKilled * VIBE_RULES.perActCleared + (summary.status === "victory" ? VIBE_RULES.winBonus : 0);
+  const win = summary.status === "victory" ? VIBE_RULES.winBonus + ascension * VIBE_RULES.perAscensionWin : 0;
+  return VIBE_RULES.base + summary.stats.bossesKilled * VIBE_RULES.perActCleared + win;
 }
 
 /**
  * Award run VIBE if the player is still under today's cap. Must run inside a
  * transaction; takes a per-player lock so parallel submissions can't beat the cap.
  */
-export async function awardRunVibe(q: Queryable, playerId: number, runId: string, summary: RunSummary, now: Date): Promise<number> {
-  const amount = runVibe(summary);
+export async function awardRunVibe(q: Queryable, playerId: number, runId: string, summary: RunSummary, now: Date, ascension = 0): Promise<number> {
+  const amount = runVibe(summary, ascension);
   if (amount === 0) return 0;
   await q.query("SELECT pg_advisory_xact_lock(1, $1::int)", [playerId % 2_147_483_647]);
   const day = now.toISOString().slice(0, 10);
@@ -74,7 +79,8 @@ export async function awardRunVibe(q: Queryable, playerId: number, runId: string
     [playerId, day],
   );
   if ((counted.rows[0].n as number) >= VIBE_RULES.runsPerDay) return 0;
-  const ok = await award(q, playerId, amount, "run", runId, `run:${runId}`);
+  // Stamp the award with the same clock the daily cap counts by.
+  const ok = await award(q, playerId, amount, "run", runId, `run:${runId}`, now);
   return ok ? amount : 0;
 }
 

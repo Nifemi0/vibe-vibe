@@ -6,7 +6,7 @@ import type { RngState } from "./rng.js";
 
 export type CardType = "order" | "hedge" | "position" | "close" | "play" | "junk";
 export type Rarity = "starter" | "common" | "uncommon" | "rare" | "junk";
-export type TraderId = "bull";
+export type TraderId = "bull" | "quant" | "degen" | "whale";
 export type CardPool = "shared" | TraderId;
 
 /** Every card effect is data, interpreted by the combat engine. */
@@ -23,7 +23,16 @@ export type Effect =
   | { op: "addToLongs"; amount: number }
   | { op: "multiplyLongs"; factor: number }
   | { op: "closePosition"; bonus?: number }
-  | { op: "closeAll"; share: number }
+  | { op: "closeAll"; share: number; kind?: "long" | "short" }
+  /** Damage equal to your current Hedge (Hedge is kept). */
+  | { op: "damageFromHedge"; share: number }
+  /** Damage for every card already played this turn, counting this one. */
+  | { op: "damagePerCardPlayed"; amount: number }
+  | { op: "addToShorts"; amount: number }
+  | { op: "setLeverage"; index: number }
+  /** 50/50, decided by the fight's random stream. */
+  | { op: "coinFlip"; heads: Effect[]; tails: Effect[] }
+  | { op: "loseLongs" }
   | { op: "rollOver" }
   | { op: "draw"; n: number }
   | { op: "gainHype"; n: number }
@@ -31,7 +40,7 @@ export type Effect =
   | { op: "status"; status: PlayerStatus; turns: number }
   | { op: "power"; power: PowerId }
   | { op: "addJunk"; card: string; to: "deck" | "discard" }
-  | { op: "exhaustJunkInHand"; hedgeEach: number }
+  | { op: "exhaustJunkInHand"; hedgeEach: number; damageEach?: number }
   | { op: "shiftLeverage"; dir: "up" | "down" };
 
 export interface CardDef {
@@ -48,11 +57,13 @@ export interface CardDef {
   unplayable?: boolean;
   /** Lose this much Capital at end of turn if the card is still in hand. */
   heldPenalty?: number;
+  /** Raise leverage one step at end of turn if the card is still in hand. */
+  heldLeverageUp?: boolean;
   upgrade?: { cost?: number; effects?: Effect[]; name?: string };
   text: string;
 }
 
-export type PowerId = "diamondHands" | "compoundInterest" | "copyTrader";
+export type PowerId = "diamondHands" | "compoundInterest" | "copyTrader" | "algoTrading" | "iceberg";
 export type PlayerStatus = "fomo" | "panic" | "diamondHands";
 
 export interface Intent {
@@ -68,6 +79,21 @@ export interface Intent {
   flee?: { stealCash: number };
   /** Remove all of the player's Hedge before attacking. */
   rug?: boolean;
+  /** Take this much Cash without leaving. */
+  stealCash?: number;
+  /** The player gets this much less Hype next turn. */
+  drainHype?: number;
+  heal?: number;
+  /** Block for every other living enemy. */
+  shieldAllies?: number;
+  /** Strength for every living enemy, itself included. */
+  rallyAllies?: number;
+  /** Bring in a new enemy (if there is room at the table). */
+  summon?: string;
+  /** Every open Long grows this much slower for the rest of the fight. */
+  rateHike?: number;
+  /** A random market-wide shock: all positions double, or all are wiped. */
+  swan?: boolean;
 }
 
 export interface EnemyDef {
@@ -82,6 +108,14 @@ export interface EnemyDef {
   pattern: string[];
   /** Pattern used once the enemy is under half health (bosses). */
   phase2Pattern?: string[];
+  /** What changes for the player when the boss hits half health. */
+  phase2Effect?: "bearMarket" | "marginSpiral";
+  /** Things the enemy does as the fight begins. */
+  onSpawn?: ("stealRelic" | "wildMarket")[];
+  /** Its intents are shown as "?" (Dark Pool orders). The Dark Pool Scanner relic reveals them. */
+  hiddenIntent?: boolean;
+  /** Killing it gives back the relic the boss stole. */
+  holdsRelic?: boolean;
   tags?: string[];
   text: string;
 }
@@ -99,6 +133,7 @@ export interface TraderDef {
   capital: number;
   startingRelic: string;
   startingDeck: string[];
+  style: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -237,6 +272,24 @@ export interface CombatState {
   firstPositionOpened: boolean;
   bearMarket: boolean;
   cashStolen: number;
+  /** Cards played this turn. */
+  playedThisTurn: number;
+  /** Hype lost at the start of next turn (Front-Runner). */
+  hypeDrain: number;
+  /** Total growth removed from Longs by rate hikes. */
+  rateHike: number;
+  /** Liquidator phase 2: leverage is forced up every turn. */
+  marginSpiral: boolean;
+  /** Black Swan: the fight plays at Wild volatility whatever the day's market. */
+  wild: boolean;
+  /** Relic the Rug Lord took for this fight. */
+  stolenRelic: string | null;
+  /** Lucky Dice: an intent re-roll is still available this fight. */
+  rerollAvailable: boolean;
+  /** Cold Wallet: the first theft each fight is blocked. */
+  theftBlocked: boolean;
+  /** Circuit Fuse has saved you this fight. */
+  fuseUsed: boolean;
 }
 
 export interface RewardState {
@@ -317,6 +370,8 @@ export type Action =
   | { type: "choose_node"; nodeId: string; entropy?: string }
   | { type: "play_card"; uid: number; target?: number; positionId?: number }
   | { type: "shift_leverage"; dir: "up" | "down" }
+  /** Lucky Dice (The Degen): once per fight, re-roll one enemy's intent. */
+  | { type: "reroll_intent"; target: number }
   | { type: "end_turn"; entropy?: string }
   | { type: "pick_card_reward"; index: number | null }
   | { type: "rest_heal" }

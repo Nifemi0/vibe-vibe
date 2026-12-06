@@ -157,6 +157,178 @@ const list: CardDef[] = [
     text: "Double the value of every open Long. Exhaust.",
   },
 
+  // --- Shared Act 2-3 cards -------------------------------------------------
+  {
+    id: "flash_crash", name: "Flash Crash", type: "order", rarity: "uncommon", pool: "shared", cost: 2, target: "none",
+    effects: [{ op: "damage", amount: 12, target: "all" }, { op: "addJunk", card: "fud", to: "discard" }],
+    upgrade: { effects: [{ op: "damage", amount: 16, target: "all" }, { op: "addJunk", card: "fud", to: "discard" }] },
+    text: "Deal 12 damage to every enemy. Add a FUD to your discard pile.",
+  },
+  {
+    id: "margin_relief", name: "Margin Relief", type: "hedge", rarity: "common", pool: "shared", cost: 1, target: "none",
+    effects: [{ op: "shiftLeverage", dir: "down" }, { op: "hedge", amount: 7 }],
+    upgrade: { effects: [{ op: "shiftLeverage", dir: "down" }, { op: "hedge", amount: 10 }] },
+    text: "Lower your leverage one step. Gain 7 Hedge.",
+  },
+  {
+    id: "circuit_breaker", name: "Circuit Breaker", type: "hedge", rarity: "uncommon", pool: "shared", cost: 2, target: "none",
+    effects: [{ op: "hedge", amount: 10 }, { op: "status", status: "diamondHands", turns: 1 }],
+    upgrade: { effects: [{ op: "hedge", amount: 14 }, { op: "status", status: "diamondHands", turns: 1 }] },
+    text: "Gain 10 Hedge. Your positions can't be liquidated until your next turn.",
+  },
+  {
+    id: "dead_cat_bounce", name: "Dead Cat Bounce", type: "order", rarity: "common", pool: "shared", cost: 1, target: "enemy",
+    effects: [{ op: "damage", amount: 9 }], upgrade: { effects: [{ op: "damage", amount: 12 }] },
+    text: "Deal 9 damage.",
+  },
+
+  // --- Quant cards ----------------------------------------------------------
+  {
+    id: "algorithm", name: "Algorithm", type: "order", rarity: "starter", pool: "quant", cost: 1, target: "enemy",
+    effects: [{ op: "damage", amount: 4 }, { op: "draw", n: 1 }],
+    upgrade: { effects: [{ op: "damage", amount: 6 }, { op: "draw", n: 1 }] },
+    text: "Deal 4 damage. Draw 1 card.",
+  },
+  {
+    id: "arbitrage", name: "Arbitrage", type: "order", rarity: "starter", pool: "quant", cost: 0, target: "enemy",
+    effects: [{ op: "damage", amount: 3 }, { op: "hedge", amount: 3 }],
+    upgrade: { effects: [{ op: "damage", amount: 4 }, { op: "hedge", amount: 4 }] },
+    text: "Deal 3 damage. Gain 3 Hedge.",
+  },
+  {
+    id: "high_frequency", name: "High Frequency", type: "order", rarity: "uncommon", pool: "quant", cost: 1, target: "enemy",
+    effects: [{ op: "damagePerCardPlayed", amount: 2 }], upgrade: { effects: [{ op: "damagePerCardPlayed", amount: 3 }] },
+    text: "Deal 2 damage for every card you've played this turn, this one included.",
+  },
+  {
+    id: "sharpe_ratio", name: "Sharpe Ratio", type: "hedge", rarity: "common", pool: "quant", cost: 1, target: "none",
+    effects: [{ op: "hedge", amount: 4 }, { op: "gainHype", n: 1 }],
+    upgrade: { effects: [{ op: "hedge", amount: 6 }, { op: "gainHype", n: 1 }] },
+    text: "Gain 4 Hedge and 1 Hype.",
+  },
+  {
+    id: "latency_arb", name: "Latency Arb", type: "order", rarity: "common", pool: "quant", cost: 0, target: "enemy",
+    effects: [{ op: "damage", amount: 4 }], upgrade: { effects: [{ op: "damage", amount: 4 }, { op: "draw", n: 1 }] },
+    text: "Deal 4 damage.",
+  },
+  {
+    id: "black_box", name: "Black Box", type: "play", rarity: "uncommon", pool: "quant", cost: 1, target: "none",
+    effects: [{ op: "power", power: "algoTrading" }], upgrade: { cost: 0 },
+    text: "For the rest of the fight, whenever you play a 0-cost card, draw 1.",
+  },
+  {
+    id: "flash_loan", name: "Flash Loan", type: "play", rarity: "rare", pool: "quant", cost: 0, target: "none",
+    effects: [{ op: "gainHype", n: 2 }, { op: "draw", n: 2 }], exhaust: true,
+    upgrade: { effects: [{ op: "gainHype", n: 3 }, { op: "draw", n: 2 }] },
+    text: "Gain 2 Hype. Draw 2 cards. Exhaust.",
+  },
+  {
+    id: "overfit", name: "Overfit", type: "play", rarity: "rare", pool: "quant", cost: 1, target: "none",
+    effects: [{ op: "draw", n: 4 }, { op: "addJunk", card: "fud", to: "discard" }],
+    upgrade: { cost: 0 },
+    text: "Draw 4 cards. Add a FUD to your discard pile.",
+  },
+
+  // --- Degen cards ----------------------------------------------------------
+  {
+    id: "yolo", name: "YOLO", type: "order", rarity: "starter", pool: "degen", cost: 1, target: "enemy",
+    effects: [{ op: "shiftLeverage", dir: "up" }, { op: "damage", amount: 5 }],
+    upgrade: { effects: [{ op: "shiftLeverage", dir: "up" }, { op: "damage", amount: 8 }] },
+    text: "Raise your leverage one step, then deal 5 damage.",
+  },
+  {
+    id: "coin_flip", name: "Coin Flip", type: "order", rarity: "starter", pool: "degen", cost: 1, target: "enemy",
+    effects: [{ op: "coinFlip", heads: [{ op: "damage", amount: 13 }], tails: [{ op: "hedge", amount: 8 }] }],
+    upgrade: { effects: [{ op: "coinFlip", heads: [{ op: "damage", amount: 17 }], tails: [{ op: "hedge", amount: 11 }] }] },
+    text: "Heads: deal 13 damage. Tails: gain 8 Hedge.",
+  },
+  {
+    id: "ape_in", name: "Ape In", type: "order", rarity: "uncommon", pool: "degen", cost: 1, target: "enemy",
+    effects: [{ op: "exhaustJunkInHand", hedgeEach: 0, damageEach: 9 }, { op: "damage", amount: 4 }],
+    upgrade: { effects: [{ op: "exhaustJunkInHand", hedgeEach: 0, damageEach: 12 }, { op: "damage", amount: 6 }] },
+    text: "Exhaust every junk card in your hand and deal 9 damage for each. Deal 4 damage.",
+  },
+  {
+    id: "degen_play", name: "Degen Play", type: "play", rarity: "common", pool: "degen", cost: 0, target: "none",
+    effects: [{ op: "gainHype", n: 1 }, { op: "addJunk", card: "fud", to: "discard" }],
+    upgrade: { effects: [{ op: "gainHype", n: 1 }, { op: "draw", n: 1 }, { op: "addJunk", card: "fud", to: "discard" }] },
+    text: "Gain 1 Hype. Add a FUD to your discard pile.",
+  },
+  {
+    id: "moonshot", name: "Moonshot", type: "order", rarity: "common", pool: "degen", cost: 1, target: "enemy",
+    effects: [{ op: "coinFlip", heads: [{ op: "damage", amount: 20 }], tails: [{ op: "damage", amount: 2 }] }],
+    upgrade: { effects: [{ op: "coinFlip", heads: [{ op: "damage", amount: 26 }], tails: [{ op: "damage", amount: 4 }] }] },
+    text: "Heads: deal 20 damage. Tails: deal 2.",
+  },
+  {
+    id: "max_leverage", name: "Max Leverage", type: "play", rarity: "rare", pool: "degen", cost: 1, target: "none",
+    effects: [{ op: "setLeverage", index: 3 }, { op: "hedge", amount: 10 }], exhaust: true,
+    upgrade: { effects: [{ op: "setLeverage", index: 3 }, { op: "hedge", amount: 16 }] },
+    text: "Set your leverage to 5x. Gain 10 Hedge. Exhaust.",
+  },
+  {
+    id: "double_or_nothing", name: "Double or Nothing", type: "position", rarity: "rare", pool: "degen", cost: 1, target: "none",
+    effects: [{ op: "coinFlip", heads: [{ op: "multiplyLongs", factor: 2 }], tails: [{ op: "loseLongs" }] }], upgrade: { cost: 0 },
+    text: "Heads: double every open Long. Tails: lose them all.",
+  },
+
+  // --- Whale cards ----------------------------------------------------------
+  {
+    id: "wall_of_money", name: "Wall of Money", type: "hedge", rarity: "starter", pool: "whale", cost: 2, target: "none",
+    effects: [{ op: "hedge", amount: 14 }], upgrade: { effects: [{ op: "hedge", amount: 19 }] },
+    text: "Gain 14 Hedge.",
+  },
+  {
+    id: "spoof", name: "Spoof", type: "hedge", rarity: "common", pool: "whale", cost: 1, target: "enemy",
+    effects: [{ op: "hedge", amount: 5 }, { op: "weaken", amount: 3 }],
+    upgrade: { effects: [{ op: "hedge", amount: 7 }, { op: "weaken", amount: 4 }] },
+    text: "Gain 5 Hedge. The enemy loses 3 Strength.",
+  },
+  {
+    id: "absorb", name: "Absorb", type: "hedge", rarity: "common", pool: "whale", cost: 1, target: "none",
+    effects: [{ op: "hedge", amount: 6 }, { op: "addToShorts", amount: 2 }],
+    upgrade: { effects: [{ op: "hedge", amount: 8 }, { op: "addToShorts", amount: 3 }] },
+    text: "Gain 6 Hedge. Add 2 to every open Short.",
+  },
+  {
+    id: "short_ladder", name: "Short Ladder", type: "position", rarity: "uncommon", pool: "whale", cost: 1, target: "none",
+    effects: [{ op: "addToShorts", amount: 5 }], upgrade: { effects: [{ op: "addToShorts", amount: 8 }] },
+    text: "Add 5 to every open Short.",
+  },
+  {
+    id: "iceberg_order", name: "Iceberg Order", type: "play", rarity: "uncommon", pool: "whale", cost: 2, target: "none",
+    effects: [{ op: "power", power: "iceberg" }], upgrade: { cost: 1 },
+    text: "For the rest of the fight, keep half your Hedge at the start of each turn.",
+  },
+  {
+    id: "market_mover", name: "Market Mover", type: "order", rarity: "rare", pool: "whale", cost: 2, target: "enemy",
+    effects: [{ op: "damageFromHedge", share: 1 }], upgrade: { cost: 1 },
+    text: "Deal damage equal to your Hedge. You keep the Hedge.",
+  },
+  {
+    id: "short_squeeze", name: "Short Squeeze", type: "close", rarity: "rare", pool: "whale", cost: 1, target: "enemy",
+    effects: [{ op: "closeAll", share: 1.5, kind: "short" }], upgrade: { effects: [{ op: "closeAll", share: 2, kind: "short" }] },
+    text: "Close every Short and deal 150% of their value as damage.",
+  },
+
+  {
+    id: "bull_run", name: "Bull Run", type: "position", rarity: "common", pool: "bull", cost: 1, target: "none",
+    effects: [{ op: "addToLongs", amount: 3 }, { op: "draw", n: 1 }],
+    upgrade: { effects: [{ op: "addToLongs", amount: 4 }, { op: "draw", n: 1 }] },
+    text: "Add 3 to every open Long. Draw 1 card.",
+  },
+  {
+    id: "golden_cross", name: "Golden Cross", type: "position", rarity: "uncommon", pool: "bull", cost: 1, target: "none",
+    effects: [{ op: "openLong", value: 5 }, { op: "hedge", amount: 5 }],
+    upgrade: { effects: [{ op: "openLong", value: 7 }, { op: "hedge", amount: 7 }] },
+    text: "Open a Long 5. Gain 5 Hedge.",
+  },
+  {
+    id: "horn_charge", name: "Horn Charge", type: "order", rarity: "common", pool: "bull", cost: 1, target: "enemy",
+    effects: [{ op: "damage", amount: 4, times: 2 }], upgrade: { effects: [{ op: "damage", amount: 6, times: 2 }] },
+    text: "Deal 4 damage twice.",
+  },
+
   // --- Junk -----------------------------------------------------------------
   {
     id: "fud", name: "FUD", type: "junk", rarity: "junk", pool: "shared", cost: 0, target: "none",
@@ -165,6 +337,14 @@ const list: CardDef[] = [
   {
     id: "bag", name: "Bag", type: "junk", rarity: "junk", pool: "shared", cost: 0, target: "none",
     effects: [], unplayable: true, heldPenalty: 2, text: "Unplayable. Lose 2 Capital at end of turn while held.",
+  },
+  {
+    id: "margin_notice", name: "Margin Notice", type: "junk", rarity: "junk", pool: "shared", cost: 0, target: "none",
+    effects: [], unplayable: true, heldLeverageUp: true, text: "Unplayable. Raises your leverage one step at end of turn while held.",
+  },
+  {
+    id: "spam", name: "Spam", type: "junk", rarity: "junk", pool: "shared", cost: 1, target: "none",
+    effects: [], exhaust: true, text: "Costs 1 Hype to clear. Exhaust.",
   },
 ];
 
