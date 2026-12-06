@@ -1994,46 +1994,21 @@ body {
   hyphens: manual;
 }
 
-/* phones: the hand is one clean row with no overlap. Cards sit side by side, upright, and the row
-   scrolls sideways when the hand is wider than the screen, so every card's text stays readable. */
+/* phones: keep the fanned hand, but tapping a card lifts it clear of the fan and enlarges it so its
+   whole text is readable. Cards grow to fit their text, so no rules text spills past the card. */
 @media (max-width: 760px), (max-height: 520px) {
   .hand {
-    left: 0;
-    right: 0;
-    max-width: none;
-    transform: none;
-    justify-content: safe center;
-    align-items: stretch;
-    gap: 7px;
-    padding: 18px 10px 6px;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scroll-snap-type: x proximity;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
-    pointer-events: none;
-  }
-  .hand::-webkit-scrollbar {
-    display: none;
+    align-items: flex-end;
   }
   .hand .card {
-    --fan: none !important;
-    pointer-events: auto;
-    margin: 0 !important;
-    width: 100px;
     height: auto;
-    min-height: 138px;
-    flex: none;
-    scroll-snap-align: center;
-    transform: none;
+    min-height: 118px;
   }
   .hand .card:hover:not(.card-off),
   .hand .card.card-sel {
-    transform: translateY(-10px) !important;
-    margin: 0 !important;
-  }
-  .hand .card:not(.card-off):active {
-    transform: translateY(-6px) scale(0.97) !important;
+    transform: translateY(-64px) scale(1.4) !important;
+    z-index: 5;
+    margin: 0 4px;
   }
   .hand .card-cost {
     width: 26px;
@@ -2044,26 +2019,5 @@ body {
   }
   .hand .card-name {
     padding-left: 12px;
-  }
-  .card-text {
-    font-size: 10px;
-    line-height: 1.25;
-  }
-  .hand .card-key {
-    display: none;
-  }
-}
-@media (max-width: 560px) and (orientation: portrait) {
-  .hand {
-    bottom: 4px;
-  }
-  .stats {
-    bottom: 176px;
-  }
-  .end-turn {
-    bottom: 176px;
-  }
-  .lever-pad {
-    bottom: 250px;
   }
 }
