@@ -11,21 +11,29 @@ import type { FastifyInstance } from "fastify";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-let appPromise: Promise<FastifyInstance> | null = null;
+interface Server {
+  app: FastifyInstance;
+  /** Per-IP requests per minute; sign-in routes get a fifth. 0 = off. */
+  limit: number;
+  hit: (key: string, limit: number) => Promise<{ allowed: boolean; count: number; limit: number; resetIn: number }>;
+}
 
-async function getApp(): Promise<FastifyInstance> {
+let appPromise: Promise<Server> | null = null;
+
+async function getApp(): Promise<Server> {
   appPromise ??= (async () => {
-    const [{ buildApp }, { loadConfig }, { createPool }, { priceSourceFromConfig }] = await Promise.all([
+    const [{ buildApp }, { loadConfig }, { createPool }, { priceSourceFromConfig }, { hitRateLimit }] = await Promise.all([
       import("@degen/api/app"),
       import("@degen/api/config"),
       import("@degen/api/pool"),
       import("@degen/api/prices"),
+      import("@degen/api/rate-limit"),
     ]);
     const config = loadConfig({ TRUST_PROXY: "true", ...process.env });
     const db = createPool(config.DATABASE_URL);
     const app = buildApp({ config, db, prices: priceSourceFromConfig(config), logger: false });
     await app.ready();
-    return app;
+    return { app, limit: config.RATE_LIMIT_PER_MIN, hit: (key, limit) => hitRateLimit(db, key, limit) };
   })();
   return appPromise.catch((err) => {
     appPromise = null;
@@ -50,7 +58,22 @@ async function handle(req: Request, ctx: { params: Promise<{ path: string[] }> }
   if (clientIp) headers["x-forwarded-for"] = clientIp.split(",")[0]!.trim();
   else delete headers["x-forwarded-for"];
   const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.text();
-  const app = await getApp();
+  const { app, limit, hit } = await getApp();
+
+  // Shared limiter: serverless instances don't share memory, so the API's in-process limiter
+  // alone lets a client through again on every fresh instance. Count per IP in Postgres.
+  const route = path[0] ?? "";
+  if (limit > 0 && clientIp && route !== "cron") {
+    const auth = route === "auth";
+    const r = await hit(`${auth ? "auth" : "all"}:${headers["x-forwarded-for"]}`, auth ? Math.max(5, Math.floor(limit / 5)) : limit);
+    if (!r.allowed) {
+      return Response.json(
+        { error: "rate_limited", message: "Too many requests, slow down" },
+        { status: 429, headers: { "retry-after": String(r.resetIn), "x-ratelimit-limit": String(r.limit), "x-ratelimit-remaining": "0" } },
+      );
+    }
+  }
+
   const res = await app.inject({
     method: req.method as "GET",
     url: `/${path.map(encodeURIComponent).join("/")}${url.search}`,

@@ -30,6 +30,7 @@
     "./app": "./src/app.ts",
     "./config": "./src/config.ts",
     "./pool": "./src/db/pool.ts",
-    "./prices": "./src/market/fromConfig.ts"
+    "./prices": "./src/market/fromConfig.ts",
+    "./rate-limit": "./src/services/rateLimit.ts"
   }
 }
