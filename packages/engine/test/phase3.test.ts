@@ -73,7 +73,7 @@ describe("content tables", () => {
   });
 
   it("bumped the rules version", () => {
-    expect(RULES_VERSION).toBe("0.3.1");
+    expect(RULES_VERSION).toBe("0.4.0");
   });
 });
 
@@ -237,11 +237,6 @@ describe("Act 3 mechanics", () => {
     expect(bossFight(["black_swan"]).combat!.wild).toBe(true);
   });
 
-  it("Margin Notice raises leverage when held at end of turn", () => {
-    const run = fightWith({ hand: ["margin_notice"], enemies: [{ intent: { move: "x" } }] });
-    applyAction(run, { type: "end_turn" });
-    expect(run.combat!.leverageIndex).toBe(1);
-  });
 });
 
 describe("trader mechanics", () => {
@@ -271,7 +266,7 @@ describe("trader mechanics", () => {
     applyAction(run, { type: "play_card", uid: uidOf(run, "scalp") });
     applyAction(run, { type: "play_card", uid: uidOf(run, "scalp") });
     applyAction(run, { type: "play_card", uid: uidOf(run, "high_frequency") });
-    expect(run.combat!.enemies[0]!.hp).toBe(40 - 3 - 3 - 6);
+    expect(run.combat!.enemies[0]!.hp).toBe(40 - 3 - 3 - 9);
   });
 
   it("Market Mover hits for your Hedge; Short Squeeze needs a Short", () => {
@@ -280,7 +275,7 @@ describe("trader mechanics", () => {
     applyAction(run, { type: "play_card", uid: uidOf(run, "wall_of_money") });
     applyAction(run, { type: "play_card", uid: uidOf(run, "market_mover") });
     expect(run.combat!.enemies[0]!.hp).toBe(40 - 14);
-    expect(run.combat!.hedge).toBe(14);
+    expect(run.combat!.hedge).toBe(7);
     expect(() => step(run, { type: "play_card", uid: uidOf(run, "short_squeeze") })).toThrow(/No open position/);
   });
 

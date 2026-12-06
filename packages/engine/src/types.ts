@@ -5,6 +5,8 @@ import type { RngState } from "./rng.js";
 // ---------------------------------------------------------------------------
 
 export type CardType = "order" | "hedge" | "position" | "close" | "play" | "junk";
+/** Which combo a card belongs to. Card rewards always offer one card matching a tag in your deck. */
+export type ComboTag = "trend" | "chain" | "junk" | "flip" | "squeeze" | "wall" | "leverage";
 export type Rarity = "starter" | "common" | "uncommon" | "rare" | "junk";
 export type TraderId = "bull" | "quant" | "degen" | "whale";
 export type CardPool = "shared" | TraderId;
@@ -22,10 +24,11 @@ export type Effect =
   | { op: "openShort"; value: number; growthPerTurn: number }
   | { op: "addToLongs"; amount: number }
   | { op: "multiplyLongs"; factor: number }
-  | { op: "closePosition"; bonus?: number }
+  /** `mult` scales the damage (Pump and Dump); default 1. */
+  | { op: "closePosition"; bonus?: number; mult?: number }
   | { op: "closeAll"; share: number; kind?: "long" | "short" }
   /** Damage equal to your current Hedge (Hedge is kept). */
-  | { op: "damageFromHedge"; share: number }
+  | { op: "damageFromHedge"; share: number; /** Share of Hedge lost afterwards. */ spend?: number }
   /** Damage for every card already played this turn, counting this one. */
   | { op: "damagePerCardPlayed"; amount: number }
   | { op: "addToShorts"; amount: number }
@@ -35,11 +38,16 @@ export type Effect =
   | { op: "loseLongs" }
   | { op: "rollOver" }
   | { op: "draw"; n: number }
+  /** Draw only when leverage is at this step or higher (index into LEVERAGE_STEPS). */
+  | { op: "drawIfLeveraged"; minIndex: number; n: number }
+  /** The next non-Skill card played this turn resolves twice (Confirmation Signal). */
+  | { op: "doubleNext" }
   | { op: "gainHype"; n: number }
   | { op: "weaken"; amount: number }
   | { op: "status"; status: PlayerStatus; turns: number }
   | { op: "power"; power: PowerId }
-  | { op: "addJunk"; card: string; to: "deck" | "discard" }
+  /** "deck" = for the rest of the run; "discard"/"hand" = this fight only. */
+  | { op: "addJunk"; card: string; to: "deck" | "discard" | "hand"; count?: number }
   | { op: "exhaustJunkInHand"; hedgeEach: number; damageEach?: number }
   | { op: "shiftLeverage"; dir: "up" | "down" };
 
@@ -60,10 +68,13 @@ export interface CardDef {
   /** Raise leverage one step at end of turn if the card is still in hand. */
   heldLeverageUp?: boolean;
   upgrade?: { cost?: number; effects?: Effect[]; name?: string };
+  /** Combos this card sets up or pays off. */
+  tags?: ComboTag[];
+  /** Flavor-free rules text for the base card. The game shows text generated from effects (see cardText). */
   text: string;
 }
 
-export type PowerId = "diamondHands" | "compoundInterest" | "copyTrader" | "algoTrading" | "iceberg";
+export type PowerId = "diamondHands" | "compoundInterest" | "copyTrader" | "algoTrading" | "iceberg" | "luckyStreak";
 export type PlayerStatus = "fomo" | "panic" | "diamondHands";
 
 export interface Intent {
@@ -269,6 +280,10 @@ export interface CombatState {
   retainHedge: number;
   leverageIndex: number;
   leverageShiftedThisTurn: boolean;
+  /** Leverage went up this turn (by hand or card), so it can't come back down until next turn. */
+  leverageRaisedThisTurn?: boolean;
+  /** Leverage held when the enemies last acted. The win bonus pays on this, not on the killing blow. */
+  heldLeverageIndex?: number;
   drawPile: number[];
   hand: number[];
   discard: number[];
@@ -288,6 +303,12 @@ export interface CombatState {
   cashStolen: number;
   /** Cards played this turn. */
   playedThisTurn: number;
+  /** Non-Skill cards played this fight (Copy Trader counts these). */
+  nonSkillPlayed?: number;
+  /** Confirmation Signal: the next non-Skill card this turn resolves twice. */
+  doubleNext?: boolean;
+  /** Cards drawn by card effects this turn (capped at EFFECT_DRAW_CAP). */
+  effectDraws?: number;
   /** Hype lost at the start of next turn (Front-Runner). */
   hypeDrain: number;
   /** Total growth removed from Longs by rate hikes. */

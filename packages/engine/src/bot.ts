@@ -1,6 +1,6 @@
 import { clone } from "./clone.js";
 import { cardStats, getCard } from "./content/cards.js";
-import { EngineError, findCard, leverage } from "./combat.js";
+import { EngineError, findCard, leverage, LEVERAGE_STEPS } from "./combat.js";
 import { isSealed, needsEntropy, withEntropy } from "./entropy.js";
 import { applyAction, availableNodes, canUpgrade } from "./run.js";
 import { nextFloat, seedRng, type RngState } from "./rng.js";
@@ -217,7 +217,7 @@ function candidateActions(run: RunState): Action[] {
     }
   }
   if (!c.leverageShiftedThisTurn) {
-    if (c.leverageIndex < 3) out.push({ type: "shift_leverage", dir: "up" });
+    if (c.leverageIndex < LEVERAGE_STEPS.length - 1) out.push({ type: "shift_leverage", dir: "up" });
     if (c.leverageIndex > 0) out.push({ type: "shift_leverage", dir: "down" });
   }
   return out;

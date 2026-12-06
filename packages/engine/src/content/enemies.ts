@@ -85,7 +85,7 @@ const list: EnemyDef[] = [
     id: "shill_bot", name: "Shill Bot", act: 2, kind: "normal", hp: [15, 18], tags: ["bot"],
     moves: {
       shill: { move: "shill", attack: { damage: 4, times: 1 }, addJunk: { card: "fud", count: 1 } },
-      spam: { move: "spam", attack: { damage: 3, times: 2 }, addJunk: { card: "spam", count: 1 } },
+      spam: { move: "spam", attack: { damage: 3, times: 2 }, addJunk: { card: "fud", count: 1 } },
       boost: { move: "boost", block: 5, rallyAllies: 1 },
     },
     pattern: ["shill", "spam", "boost"],
@@ -199,7 +199,7 @@ const list: EnemyDef[] = [
     moves: {
       margin_call: { move: "margin_call", leverageUp: true, attack: { damage: 6, times: 1 } },
       stamp: { move: "stamp", attack: { damage: 11, times: 1 } },
-      paperwork: { move: "paperwork", block: 10, addJunk: { card: "margin_notice", count: 1 } },
+      paperwork: { move: "paperwork", block: 10, leverageUp: true },
     },
     pattern: ["margin_call", "stamp", "paperwork"],
     text: "Forces your leverage up, then stamps you while you're exposed.",

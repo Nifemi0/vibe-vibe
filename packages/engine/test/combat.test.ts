@@ -63,18 +63,18 @@ describe("combat rules", () => {
 
   it("multiplies damage taken before Hedge", () => {
     const run = fightWith({ hand: ["hedge"] });
-    run.combat!.leverageIndex = 3; // 5x
+    run.combat!.leverageIndex = 2; // 3x
     applyAction(run, { type: "play_card", uid: uidOf(run, "hedge") });
     applyAction(run, { type: "end_turn" });
-    expect(run.capital).toBe(70 - (8 * 5 - 5));
+    expect(run.capital).toBe(70 - (8 * 3 - 5));
   });
 
-  it("caps hits at 20 with Stop Loss at 5x", () => {
-    const run = fightWith({ hand: [] });
+  it("caps hits at 15 with Stop Loss at 3x", () => {
+    const run = fightWith({ hand: [], enemies: [{ intent: { move: "x", attack: { damage: 12, times: 1 } } }] });
     run.relics.push("stop_loss");
-    run.combat!.leverageIndex = 3;
+    run.combat!.leverageIndex = 2;
     applyAction(run, { type: "end_turn" });
-    expect(run.capital).toBe(50);
+    expect(run.capital).toBe(55);
   });
 
   it("Liquidate wipes positions unless Hedge covers their value", () => {

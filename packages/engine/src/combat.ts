@@ -13,15 +13,22 @@ import type {
   RunState,
 } from "./types.js";
 
-export const LEVERAGE_STEPS = [1, 2, 3, 5] as const;
-/** Extra Cash for finishing a fight at each leverage step (+0%, +25%, +60%, +120%). */
-export const LEVERAGE_CASH_BONUS = [0, 0.25, 0.6, 1.2] as const;
+export const LEVERAGE_STEPS = [1, 2, 3] as const;
+/**
+ * Extra Cash for winning a fight, by the leverage you held through the last enemy turn
+ * (+0%, +30%, +75%). Raising it on the killing blow earns nothing.
+ */
+export const LEVERAGE_CASH_BONUS = [0, 0.3, 0.75] as const;
 export const HAND_SIZE = 5;
 export const MAX_HAND = 10;
 export const BASE_HYPE = 3;
 export const MAX_POSITIONS = 3;
 export const SHORT_GROWTH_ON_HIT = 3;
 export const BEAR_MARKET_SHRINK = 3;
+/** Most cards that card effects (and relics/powers) can draw in one turn. Stops draw loops. */
+export const EFFECT_DRAW_CAP = 10;
+/** Stop Loss: most damage per hit at top leverage. */
+export const STOP_LOSS_CAP = 15;
 
 /** Thrown for any action that is not allowed in the current state. */
 export class EngineError extends Error {
@@ -62,12 +69,11 @@ export function startCombat(
 ): void {
   // Enemy HP comes from the shared seed, so every daily player meets the same enemies.
   let rng = seedRng(run.config.seed, `combat:${run.act}:${nodeId}`);
-  const mods = run.config.modifiers;
   const asc = run.config.ascension;
   const enemies: EnemyState[] = enemyIds.map((defId, i) => {
     const def = getEnemy(defId);
     const hp = scaledHp(def.kind, nextInt(rng, def.hp[0], def.hp[1]), asc);
-    let strength = def.kind === "elite" && mods.sectorsUp.length > 0 ? 2 : 0;
+    let strength = 0;
     if (def.kind === "elite" && asc >= 3) strength += 1;
     return {
       uid: i + 1,
@@ -106,6 +112,8 @@ export function startCombat(
     retainHedge: 0,
     leverageIndex: 0,
     leverageShiftedThisTurn: false,
+    leverageRaisedThisTurn: false,
+    heldLeverageIndex: 0,
     drawPile,
     hand: [],
     discard: [],
@@ -116,13 +124,16 @@ export function startCombat(
     nextPositionId: 1,
     enemies,
     statuses: { fomo: 0, panic: 0, diamondHands: 0 },
-    powers: { diamondHands: false, compoundInterest: false, copyTrader: false, algoTrading: false, iceberg: false },
+    powers: { diamondHands: false, compoundInterest: false, copyTrader: false, algoTrading: false, iceberg: false, luckyStreak: false },
     cardsPlayed: 0,
     firstLongOpened: false,
     firstPositionOpened: false,
     bearMarket: false,
     cashStolen: 0,
     playedThisTurn: 0,
+    nonSkillPlayed: 0,
+    doubleNext: false,
+    effectDraws: 0,
     hypeDrain: 0,
     rateHike: 0,
     marginSpiral: false,
@@ -164,7 +175,7 @@ function startPlayerTurn(run: RunState): void {
         if (c.bearMarket) p.value = Math.max(0, p.value - BEAR_MARKET_SHRINK);
         else {
           const growth = c.powers.compoundInterest ? Math.floor(p.growthPerTurn * 1.5) : p.growthPerTurn;
-          p.value += Math.max(0, growth - c.rateHike);
+          p.value += Math.max(0, growth + marketLongBonus(run) - c.rateHike);
         }
       } else {
         p.value += p.growthPerTurn;
@@ -177,7 +188,10 @@ function startPlayerTurn(run: RunState): void {
   c.hype = Math.max(0, BASE_HYPE + (c.turn === 1 && hasRelic(run, "energy_drink") ? 1 : 0) - c.hypeDrain);
   c.hypeDrain = 0;
   c.playedThisTurn = 0;
+  c.doubleNext = false;
+  c.effectDraws = 0;
   c.leverageShiftedThisTurn = false;
+  c.leverageRaisedThisTurn = false;
   const draws = Math.max(0, HAND_SIZE - c.statuses.panic);
   c.statuses.panic = 0;
   drawCards(run, draws);
@@ -252,8 +266,12 @@ export function upcomingMove(e: EnemyState): string {
   return pattern[e.patternIndex % pattern.length]!;
 }
 
-export function drawCards(run: RunState, n: number): void {
+export function drawCards(run: RunState, n: number, fromEffect = false): void {
   const c = run.combat!;
+  if (fromEffect) {
+    n = Math.max(0, Math.min(n, EFFECT_DRAW_CAP - (c.effectDraws ?? 0)));
+    c.effectDraws = (c.effectDraws ?? 0) + n;
+  }
   for (let i = 0; i < n; i++) {
     if (c.drawPile.length === 0) {
       if (c.discard.length === 0) return;
@@ -275,8 +293,10 @@ export function shiftLeverage(run: RunState, dir: "up" | "down"): void {
   if (c.leverageShiftedThisTurn) fail("Leverage already moved this turn");
   const next = c.leverageIndex + (dir === "up" ? 1 : -1);
   if (next < 0 || next >= LEVERAGE_STEPS.length) fail(`Leverage can't go ${dir}`);
+  if (dir === "down" && c.leverageRaisedThisTurn) fail("Leverage went up this turn: it can't come down until next turn");
   c.leverageIndex = next;
   c.leverageShiftedThisTurn = true;
+  if (dir === "up") c.leverageRaisedThisTurn = true;
 }
 
 export function endTurn(run: RunState, entropy: string | null = null): void {
@@ -294,6 +314,7 @@ export function endTurn(run: RunState, entropy: string | null = null): void {
   // draws and intents) comes from fresh entropy in sealed runs, revealed only after the
   // player has committed to ending the turn.
   if (entropy) c.rng = seedRng(entropy, `turn:${c.turn + 1}`);
+  c.heldLeverageIndex = c.leverageIndex;
   // A snapshot: anyone summoned this turn waits for the next one to act.
   for (const e of [...c.enemies]) {
     if (!e.alive) continue;
@@ -333,7 +354,7 @@ function enemyAct(run: RunState, e: EnemyState): void {
   if (it.attack) {
     const bossMult = def.kind === "boss" && run.config.ascension >= 13 ? 1.1 : 1;
     for (let i = 0; i < it.attack.times; i++) {
-      takeHit(run, Math.max(0, it.attack.damage + e.strength), bossMult);
+      takeHit(run, Math.max(0, it.attack.damage + e.strength + marketHitBonus(run)), bossMult);
       if (run.capital <= 0) return;
     }
   }
@@ -344,6 +365,16 @@ function enemyAct(run: RunState, e: EnemyState): void {
   if (it.panic) c.statuses.panic += it.panic;
   if (it.drainHype) c.hypeDrain += it.drainHype;
   if (it.summon) summon(run, it.summon);
+}
+
+/** Market Seed: when a sector is down, every enemy hit is 1 harder. */
+export function marketHitBonus(run: RunState): number {
+  return run.config.modifiers.sectorsDown.length > 0 ? 1 : 0;
+}
+
+/** Market Seed: when a sector is up, Longs grow 1 faster. */
+export function marketLongBonus(run: RunState): number {
+  return run.config.modifiers.sectorsUp.length > 0 ? 1 : 0;
 }
 
 function stealCash(run: RunState, amount: number): void {
@@ -386,13 +417,20 @@ function summon(run: RunState, defId: string): void {
   c.enemies.push(e);
 }
 
+/** The position Liquidate would take: your biggest unprotected one (null if none). */
+export function liquidationTarget(c: CombatState): Position | null {
+  const exposed = c.positions.filter((p) => !p.protected);
+  if (exposed.length === 0) return null;
+  return [...exposed].sort((a, b) => b.value - a.value || a.id - b.id)[0]!;
+}
+
+/** Liquidate takes your biggest unprotected position, unless your Hedge covers its value. */
 function liquidate(run: RunState): void {
   const c = run.combat!;
   if (c.powers.diamondHands || c.statuses.diamondHands > 0) return;
-  const exposed = c.positions.filter((p) => !p.protected);
-  const total = exposed.reduce((s, p) => s + p.value, 0);
-  if (exposed.length === 0 || c.hedge >= total) return;
-  c.positions = c.positions.filter((p) => p.protected);
+  const target = liquidationTarget(c);
+  if (!target || c.hedge >= target.value) return;
+  c.positions = c.positions.filter((p) => p !== target);
 }
 
 function takeHit(run: RunState, raw: number, mult = 1): void {
@@ -401,7 +439,7 @@ function takeHit(run: RunState, raw: number, mult = 1): void {
   if (c.statuses.fomo > 0) dmg *= 1.25;
   if (run.config.ascension >= 4) dmg *= 1.1;
   dmg = Math.floor(dmg);
-  if (hasRelic(run, "stop_loss") && leverage(c) === 5) dmg = Math.min(dmg, 20);
+  if (hasRelic(run, "stop_loss") && c.leverageIndex === LEVERAGE_STEPS.length - 1) dmg = Math.min(dmg, STOP_LOSS_CAP);
   const absorbed = Math.min(c.hedge, dmg);
   c.hedge -= absorbed;
   let through = dmg - absorbed;
@@ -411,8 +449,7 @@ function takeHit(run: RunState, raw: number, mult = 1): void {
   }
   if (through > 0) {
     loseCapital(run, through);
-    const growth = SHORT_GROWTH_ON_HIT + (run.config.modifiers.sectorsDown.length > 0 ? 1 : 0);
-    for (const p of c.positions) if (p.kind === "short") p.value += growth;
+    for (const p of c.positions) if (p.kind === "short") p.value += SHORT_GROWTH_ON_HIT;
   }
 }
 
@@ -476,11 +513,11 @@ export function combatOutcome(run: RunState): CombatOutcome {
 // Cards
 // ---------------------------------------------------------------------------
 
-function addTempCard(run: RunState, id: string): void {
+function addTempCard(run: RunState, id: string, to: "hand" | "discard" = "discard"): void {
   const c = run.combat!;
   const inst: CardInstance = { uid: c.nextTempUid++, id, upgraded: false };
   c.tempCards.push(inst);
-  c.discard.push(inst.uid);
+  (to === "hand" ? c.hand : c.discard).push(inst.uid);
 }
 
 function openPosition(run: RunState, kind: "long" | "short", value: number, growth: number, fromCard: boolean): void {
@@ -515,13 +552,36 @@ interface PlayContext {
   positionId: number | undefined;
 }
 
+/** Every effect, including the ones inside coin-flip branches. */
+export function flatEffects(effects: Effect[]): Effect[] {
+  return effects.flatMap((e) => (e.op === "coinFlip" ? [e, ...flatEffects(e.heads), ...flatEffects(e.tails)] : [e]));
+}
+
+const LONG_OPS = new Set<Effect["op"]>(["addToLongs", "multiplyLongs", "damageFromLongs", "loseLongs"]);
+const SHORT_OPS = new Set<Effect["op"]>(["addToShorts"]);
+
+/**
+ * Why a card can't do anything right now (null if it can). A card whose every effect needs a
+ * Long (or Short) is blocked while you hold none, so Hype is never spent on nothing.
+ */
+export function noTargetReason(c: CombatState, effects: Effect[]): string | null {
+  const top = effects.filter((e) => e.op !== "coinFlip");
+  const flips = effects.filter((e): e is Extract<Effect, { op: "coinFlip" }> => e.op === "coinFlip");
+  const all = [...top, ...flips.flatMap((f) => [...f.heads, ...f.tails])];
+  if (all.length === 0) return null;
+  if (all.every((e) => LONG_OPS.has(e.op)) && !c.positions.some((p) => p.kind === "long")) return "You have no open Long";
+  if (all.every((e) => SHORT_OPS.has(e.op)) && !c.positions.some((p) => p.kind === "short")) return "You have no open Short";
+  return null;
+}
+
 function validate(run: RunState, effects: Effect[], ctx: PlayContext): void {
   const c = run.combat!;
+  const flat = flatEffects(effects);
   const opens = effects.filter((e) => e.op === "openLong" || e.op === "openShort").length;
-  const closes = effects.some((e) => e.op === "closePosition" || e.op === "closeAll" || e.op === "rollOver");
+  const closes = flat.some((e) => e.op === "closePosition" || e.op === "closeAll" || e.op === "rollOver");
   if (closes) {
     if (c.positions.length === 0) fail("No open position to close");
-    for (const e of effects) {
+    for (const e of flat) {
       if (e.op === "closeAll" && e.kind && !c.positions.some((p) => p.kind === e.kind)) fail(`No open ${e.kind} to close`);
     }
     if (ctx.positionId !== undefined && !c.positions.some((p) => p.id === ctx.positionId)) {
@@ -529,6 +589,8 @@ function validate(run: RunState, effects: Effect[], ctx: PlayContext): void {
     }
   }
   if (opens > 0 && c.positions.length + opens > MAX_POSITIONS) fail(`You can hold at most ${MAX_POSITIONS} positions`);
+  const reason = noTargetReason(c, effects);
+  if (reason) fail(reason);
 }
 
 export function playCard(
@@ -568,8 +630,15 @@ export function playCard(
   c.cardsPlayed += 1;
   c.playedThisTurn += 1;
   run.stats.cardsPlayed += 1;
+  const doubled = !!c.doubleNext && def.type !== "play";
+  if (doubled) c.doubleNext = false;
   resolveEffects(run, def, effects, ctx);
-  if (c.powers.copyTrader && def.type !== "play" && c.cardsPlayed % 3 === 0 && !combatOutcome(run)) {
+  let copies = doubled ? 1 : 0;
+  if (def.type !== "play") {
+    c.nonSkillPlayed = (c.nonSkillPlayed ?? 0) + 1;
+    if (c.powers.copyTrader && c.nonSkillPlayed % 3 === 0) copies += 1;
+  }
+  for (let i = 0; i < copies && !combatOutcome(run); i++) {
     // The copy fizzles quietly if it can no longer apply (e.g. nothing left to close).
     try {
       validate(run, effects, { ...ctx, positionId: undefined });
@@ -579,7 +648,7 @@ export function playCard(
     }
   }
 
-  if (c.powers.algoTrading && cost === 0 && def.type !== "junk" && !combatOutcome(run)) drawCards(run, 1);
+  if (c.powers.algoTrading && cost === 0 && def.type !== "junk" && !combatOutcome(run)) drawCards(run, 1, true);
 
   if (effects.some((fx) => fx.op === "power")) {
     c.exhausted.push(uid); // powers leave the deck for the rest of the fight
@@ -593,7 +662,7 @@ export function playCard(
 function exhaustCard(run: RunState, uid: number): void {
   const c = run.combat!;
   c.exhausted.push(uid);
-  if (hasRelic(run, "paper_shredder")) drawCards(run, 2);
+  if (hasRelic(run, "paper_shredder")) drawCards(run, 2, true);
 }
 
 function resolveEffects(run: RunState, def: ReturnType<typeof getCard>, effects: Effect[], ctx: PlayContext): void {
@@ -647,17 +716,27 @@ function resolveEffects(run: RunState, def: ReturnType<typeof getCard>, effects:
       case "damageFromHedge": {
         const dmg = Math.floor(c.hedge * fx.share);
         if (dmg > 0) dealDamage(run, target, dmg);
+        if (fx.spend) c.hedge -= Math.floor(c.hedge * fx.spend);
         break;
       }
       case "damagePerCardPlayed":
         dealDamage(run, target, fx.amount * c.playedThisTurn);
         break;
-      case "setLeverage":
-        c.leverageIndex = Math.max(0, Math.min(LEVERAGE_STEPS.length - 1, fx.index));
+      case "setLeverage": {
+        const next = Math.max(0, Math.min(LEVERAGE_STEPS.length - 1, fx.index));
+        if (next > c.leverageIndex) c.leverageRaisedThisTurn = true;
+        if (next >= c.leverageIndex || !c.leverageRaisedThisTurn) c.leverageIndex = next;
         break;
-      case "coinFlip":
-        resolveEffects(run, def, nextFloat(c.rng) < 0.5 ? fx.heads : fx.tails, ctx);
+      }
+      case "coinFlip": {
+        const heads = nextFloat(c.rng) < 0.5;
+        if (c.powers.luckyStreak) {
+          if (heads) c.hype += 1;
+          else c.hedge += 4;
+        }
+        resolveEffects(run, def, heads ? fx.heads : fx.tails, ctx);
         break;
+      }
       case "addToLongs":
         for (const p of c.positions) if (p.kind === "long") p.value += fx.amount;
         break;
@@ -666,7 +745,8 @@ function resolveEffects(run: RunState, def: ReturnType<typeof getCard>, effects:
         break;
       case "closePosition": {
         const p = takePosition(c, ctx.positionId);
-        dealDamage(run, target, p.value + (fx.bonus ?? 0));
+        const dmg = Math.floor((p.value + (fx.bonus ?? 0)) * (fx.mult ?? 1));
+        if (dmg > 0) dealDamage(run, target, dmg);
         break;
       }
       case "closeAll": {
@@ -686,7 +766,13 @@ function resolveEffects(run: RunState, def: ReturnType<typeof getCard>, effects:
         break;
       }
       case "draw":
-        drawCards(run, fx.n);
+        drawCards(run, fx.n, true);
+        break;
+      case "drawIfLeveraged":
+        if (c.leverageIndex >= fx.minIndex) drawCards(run, fx.n, true);
+        break;
+      case "doubleNext":
+        c.doubleNext = true;
         break;
       case "gainHype":
         c.hype += fx.n;
@@ -701,11 +787,13 @@ function resolveEffects(run: RunState, def: ReturnType<typeof getCard>, effects:
         c.powers[fx.power] = true;
         break;
       case "addJunk": {
-        if (fx.to === "deck") {
-          const inst: CardInstance = { uid: run.nextUid++, id: fx.card, upgraded: false };
-          run.deck.push(inst);
-          c.discard.push(inst.uid);
-        } else addTempCard(run, fx.card);
+        for (let i = 0; i < (fx.count ?? 1); i++) {
+          if (fx.to === "deck") {
+            const inst: CardInstance = { uid: run.nextUid++, id: fx.card, upgraded: false };
+            run.deck.push(inst);
+            c.discard.push(inst.uid);
+          } else addTempCard(run, fx.card, fx.to === "hand" && c.hand.length < MAX_HAND ? "hand" : "discard");
+        }
         break;
       }
       case "exhaustJunkInHand": {
@@ -719,8 +807,11 @@ function resolveEffects(run: RunState, def: ReturnType<typeof getCard>, effects:
         break;
       }
       case "shiftLeverage": {
-        const next = c.leverageIndex + (fx.dir === "up" ? 1 : -1);
-        c.leverageIndex = Math.max(0, Math.min(LEVERAGE_STEPS.length - 1, next));
+        // A card can't bring leverage back down in a turn it went up (the rest of the card still works).
+        if (fx.dir === "down" && c.leverageRaisedThisTurn) break;
+        const next = Math.max(0, Math.min(LEVERAGE_STEPS.length - 1, c.leverageIndex + (fx.dir === "up" ? 1 : -1)));
+        if (next > c.leverageIndex) c.leverageRaisedThisTurn = true;
+        c.leverageIndex = next;
         break;
       }
       default: {

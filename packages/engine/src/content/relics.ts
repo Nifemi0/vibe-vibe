@@ -6,7 +6,7 @@ const relics: RelicDef[] = [
   { id: "lucky_dice", name: "Lucky Dice", rarity: "starter", text: "Once per fight, re-roll an enemy's intent." },
   { id: "whale_wallet", name: "Whale Wallet", rarity: "starter", text: "Start each fight with 10 Hedge. Your Shorts start 2 higher." },
   { id: "diamond_hands_glove", name: "Diamond Hands Glove", rarity: "common", text: "Your first position each fight can't be liquidated." },
-  { id: "stop_loss", name: "Stop Loss", rarity: "uncommon", text: "Damage you take at 5x leverage is capped at 20 per hit." },
+  { id: "stop_loss", name: "Stop Loss", rarity: "uncommon", text: "Damage you take at 3x leverage is capped at 15 per hit." },
   { id: "insider_tip", name: "Insider Tip", rarity: "uncommon", text: "See enemy intents 2 turns ahead." },
   { id: "bag_holder", name: "Bag Holder", rarity: "common", text: "Junk cards give 3 Hedge when drawn." },
   { id: "paper_shredder", name: "Paper Shredder", rarity: "uncommon", text: "Whenever you exhaust a card, draw 2." },
@@ -52,7 +52,7 @@ export const TRADERS: Readonly<Record<string, TraderDef>> = Object.freeze({
     capital: 64,
     startingRelic: "backtest",
     startingDeck: [
-      "market_order", "market_order", "market_order",
+      "market_order", "market_order", "scalp",
       "hedge", "hedge", "hedge", "hedge",
       "algorithm", "algorithm", "arbitrage",
     ],
@@ -64,7 +64,7 @@ export const TRADERS: Readonly<Record<string, TraderDef>> = Object.freeze({
     capital: 65,
     startingRelic: "lucky_dice",
     startingDeck: [
-      "market_order", "market_order", "market_order", "market_order",
+      "market_order", "market_order", "market_order", "degen_play",
       "hedge", "hedge", "hedge", "hedge",
       "yolo", "coin_flip",
     ],
@@ -76,7 +76,7 @@ export const TRADERS: Readonly<Record<string, TraderDef>> = Object.freeze({
     capital: 85,
     startingRelic: "whale_wallet",
     startingDeck: [
-      "market_order", "market_order", "market_order", "market_order",
+      "market_order", "market_order", "market_order", "take_profit",
       "hedge", "hedge", "hedge", "hedge",
       "big_short", "wall_of_money",
     ],
