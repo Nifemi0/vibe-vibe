@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { botAction, ENEMIES, findCard, isSealed, seedRng, summarize, TRADER_IDS, type Action, type RunConfig, type TraderId } from "@degen/engine";
-import { useGame } from "@/game/useGame";
+import { useGame, type Sealer } from "@/game/useGame";
 import { cardView } from "@/game/describe";
 import { Arena } from "@/scene/Arena";
 import { themeFor } from "@/scene/themes";
@@ -14,7 +14,7 @@ import { ScreenFx } from "@/ui/ScreenFx";
 import { audio, type Track } from "@/game/audio";
 import { device } from "@/game/device";
 import { item, loadProfile, recordRun, saveProfile, type Profile } from "@/game/locker";
-import { ApiError, apiEnabled, commitServerActions, startServerRun, submitServerRun } from "@/game/api";
+import { ApiError, apiEnabled, commitServerActions, startServerRun, submitServerRun, updateInterrupted, type ServerRun } from "@/game/api";
 import { fetchMe, loadAuth, saveAuth, signIn, type Auth, type Me } from "@/game/wallet";
 
 export type Submission =
@@ -86,6 +86,26 @@ export function Game() {
   /** The server-side run this local run is tied to, if it is ranked. */
   const serverRun = useRef<{ id: string; token: string } | null>(null);
   const [submission, setSubmission] = useState<Submission>({ state: "none" });
+  /** A game update ended the current run and it couldn't carry on: offer a fresh one. */
+  const [interrupted, setInterrupted] = useState(false);
+  const lastCfg = useRef<RunConfig | null>(null);
+  /** Ranked runs commit each turn. If an update lands mid-run, pick up from the server's copy. */
+  const sealerFor = useCallback(
+    (sr: ServerRun, token: string): Sealer => ({
+      commit: (from: number, acts: Action[]) =>
+        commitServerActions(token, sr.id, from, acts).catch((e: unknown) => {
+          const up = updateInterrupted(e);
+          if (up?.resumable) game.newRun(sr.config, { sealer: sealerFor(sr, token), log: up.actions });
+          else if (up) {
+            serverRun.current = null;
+            setInterrupted(true);
+          }
+          throw e;
+        }),
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
 
   const refreshMe = useCallback(async (a: Auth | null) => {
     if (!a) return setMe(null);
@@ -163,6 +183,15 @@ export function Game() {
         void refreshMe(auth);
       })
       .catch((e: unknown) => {
+        const up = updateInterrupted(e);
+        if (up) {
+          setSubmission({ state: "none" });
+          if (up.resumable) {
+            serverRun.current = sr;
+            game.newRun(run.config, { sealer: sealerFor({ id: sr.id, config: run.config, ranked: true } as ServerRun, sr.token), log: up.actions });
+          } else setInterrupted(true);
+          return;
+        }
         const msg = e instanceof Error ? e.message : "Submit failed";
         setSubmission({ state: e instanceof ApiError && e.code === "replay_rejected" ? "rejected" : "error", message: msg });
       });
@@ -172,6 +201,8 @@ export function Game() {
   const startRun = useCallback(
     async (cfg: RunConfig) => {
       setLobbyError(null);
+      setInterrupted(false);
+      lastCfg.current = cfg;
       practiceFight.current = false;
       serverRun.current = null;
       setSubmission({ state: "none" });
@@ -183,7 +214,7 @@ export function Game() {
           serverRun.current = { id: sr.id, token: auth.token };
           const token = auth.token;
           // Ranked runs commit each turn; a resumed run continues from the server's copy.
-          const sealer = sr.ranked ? { commit: (from: number, acts: Action[]) => commitServerActions(token, sr.id, from, acts) } : undefined;
+          const sealer = sr.ranked ? sealerFor(sr, token) : undefined;
           game.newRun(sr.config, { sealer, log: actions });
           setScreen("run");
         } catch (e) {
@@ -197,7 +228,7 @@ export function Game() {
       game.newRun(cfg);
       setScreen("run");
     },
-    [game, auth, signOut],
+    [game, auth, signOut, sealerFor],
   );
 
   // Drop a half-finished card selection whenever the board changes under it.
@@ -378,7 +409,26 @@ export function Game() {
         </>
       )}
       {screen === "run" && <ScreenFx fx={state.fx} />}
-      {state.error && <div className="toast">{state.error}</div>}
+      {state.error && !interrupted && <div className="toast">{state.error}</div>}
+      {interrupted && screen === "run" && (
+        <div className="screen">
+          <div className="panel">
+            <div className="panel-title">The game was updated</div>
+            <div className="panel-sub">
+              This run started on the old rules and can&apos;t carry on under the new ones. It won&apos;t count against your
+              VIBE runs for today.
+            </div>
+            <div className="btn-row">
+              <button type="button" className="btn" disabled={busy} onClick={() => lastCfg.current && void startRun(lastCfg.current)}>
+                Start a new run
+              </button>
+              <button type="button" className="btn" onClick={() => { setInterrupted(false); setScreen("lobby"); }}>
+                Lobby
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

@@ -135,6 +135,64 @@ export async function ascensionUnlocked(db: Queryable, playerId: number): Promis
   return best === null || best === undefined ? 0 : Math.min(MAX_ASCENSION, best + 1);
 }
 
+/** Why a run was set aside by a game update (it doesn't use up a VIBE slot). */
+export const RULES_CHANGED = "rules_changed";
+
+/**
+ * A game update landed while this run was in progress. Re-play its committed moves under
+ * the new rules: if they are all still legal (and every move that now needs server entropy
+ * has it), the run carries on from there under the new rules. Otherwise it is set aside
+ * without costing the player anything. Runs in its own transaction.
+ */
+export async function upgradeRun(db: Db, runId: string): Promise<{ resumable: boolean; actions: Action[] }> {
+  return withTx(db, async (c) => {
+    const found = await c.query("SELECT * FROM runs WHERE id = $1 FOR UPDATE", [runId]);
+    const row = found.rows[0];
+    if (!row || row.status !== "active") return { resumable: false, actions: [] };
+    const actions: Action[] = row.actions ?? [];
+    if (row.rules_version === RULES_VERSION) return { resumable: true, actions };
+    const config = row.config as RunConfig;
+    const state = createRun(config);
+    let ok = true;
+    for (let i = 0; i < actions.length && ok; i++) {
+      const a = actions[i]!;
+      const sealedOk = !needsEntropy(state, a) || (a as { entropy?: string }).entropy === entropyFor(row.secret, row.id, i);
+      if (!sealedOk) ok = false;
+      else {
+        try {
+          applyAction(state, a);
+        } catch {
+          ok = false;
+        }
+      }
+    }
+    if (ok && state.phase !== "gameover" && state.phase !== "victory") {
+      await c.query("UPDATE runs SET rules_version = $2, state = $3 WHERE id = $1", [runId, RULES_VERSION, JSON.stringify(state)]);
+      return { resumable: true, actions };
+    }
+    await c.query("UPDATE runs SET status = 'abandoned', reject_reason = $2 WHERE id = $1", [runId, RULES_CHANGED]);
+    return { resumable: false, actions: [] };
+  });
+}
+
+/** The 409 a client gets when an update interrupted its run, with what it needs to carry on. */
+async function staleRunError(db: Db, runId: string): Promise<HttpError> {
+  const up = await upgradeRun(db, runId);
+  return up.resumable
+    ? conflict(RULES_CHANGED, "The game was updated. Your run continues from your last saved move.", { resumable: true, actions: up.actions })
+    : conflict(RULES_CHANGED, "The game was updated and this run can't continue under the new rules. It won't count against your VIBE runs.", { resumable: false });
+}
+
+/** Upgrade the run first if an update landed mid-run (outside the caller's transaction). */
+async function refuseIfStale(db: Db, playerId: number, runId: string): Promise<void> {
+  const r = await db.query("SELECT rules_version, status, player_id FROM runs WHERE id = $1", [runId]);
+  const row = r.rows[0];
+  // Only the owner's own calls touch it; anyone else gets the usual 403 further on.
+  if (row && row.player_id === playerId && row.status === "active" && row.rules_version !== RULES_VERSION) {
+    throw await staleRunError(db, runId);
+  }
+}
+
 export interface StartedRun {
   run: RunRecord;
   resumed: boolean;
@@ -174,7 +232,22 @@ export async function startRun(
     const row = existing.rows[0];
     const rec = toRecord(row);
     if (rec.status !== "active") throw conflict("daily_done", "You've already played today's Daily Run");
-    if (rec.rulesVersion !== RULES_VERSION) throw conflict("rules_changed", "The game was updated mid-run; today's Daily Run can't be resumed");
+    if (rec.rulesVersion !== RULES_VERSION) {
+      // An update landed mid-run: carry on under the new rules if the moves still replay,
+      // otherwise the player gets a fresh start on today's dungeon (it was our update, not them).
+      const up = await upgradeRun(db, rec.id);
+      if (!up.resumable) {
+        const fresh = await db.query(
+          `UPDATE runs SET status = 'active', reject_reason = NULL, rules_version = $2, secret = $3, actions = NULL, action_count = NULL,
+             state = NULL, config = $4, created_at = now(), last_action_at = NULL
+           WHERE id = $1 RETURNING *`,
+          [rec.id, RULES_VERSION, secret, JSON.stringify(config)],
+        );
+        return { run: toRecord(fresh.rows[0]), resumed: false, actions: [] };
+      }
+      const again = await db.query("SELECT * FROM runs WHERE id = $1", [rec.id]);
+      return { run: toRecord(again.rows[0]), resumed: true, actions: up.actions };
+    }
     return { run: rec, resumed: true, actions: (row.actions as Action[] | null) ?? [] };
   }
 
@@ -200,7 +273,12 @@ export async function startRun(
   };
   return withTx(db, async (c) => {
     // One active Free Run at a time: starting another abandons the last.
-    await c.query("UPDATE runs SET status = 'abandoned' WHERE player_id = $1 AND mode = 'free' AND status = 'active'", [playerId]);
+    // A run an update already made stale is set aside for free (it doesn't use up a VIBE slot).
+    await c.query(
+      `UPDATE runs SET status = 'abandoned', reject_reason = CASE WHEN rules_version <> $2 THEN $3 ELSE reject_reason END
+       WHERE player_id = $1 AND mode = 'free' AND status = 'active'`,
+      [playerId, RULES_VERSION, RULES_CHANGED],
+    );
     const ins = await c.query(
       `INSERT INTO runs (player_id, mode, config, rules_version, secret) VALUES ($1, 'free', $2, $3, $4) RETURNING *`,
       [playerId, JSON.stringify(config), RULES_VERSION, ranked ? secret : null],
@@ -276,6 +354,7 @@ export async function commitActions(
   body: z.infer<typeof commitSchema>,
   now = new Date(),
 ): Promise<CommitResult> {
+  await refuseIfStale(db, playerId, runId);
   return withTx(db, async (c) => {
     const row = await lockActiveRun(c, playerId, runId);
     const config = row.config as RunConfig;
@@ -337,6 +416,7 @@ export async function submitRun(
     return { run: toRecord(prev), summary: prev.result as RunSummary, vibeAwarded: v.rows[0].n as number };
   }
 
+  await refuseIfStale(db, playerId, runId);
   const out = await withTx(db, async (c): Promise<SubmitResult | { rejected: string }> => {
     const row = await lockActiveRun(c, playerId, runId);
     const config = row.config as RunConfig;
