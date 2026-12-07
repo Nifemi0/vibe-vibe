@@ -47,7 +47,7 @@ export interface ServerRun {
   mode: "daily" | "free";
   config: RunConfig;
   status: "active" | "verified" | "rejected" | "abandoned";
-  /** Ranked runs commit each turn to the server and can earn VIBE. */
+  /** Ranked runs commit each turn to the server and can earn Degen Points. */
   ranked: boolean;
 }
 

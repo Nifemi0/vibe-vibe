@@ -241,6 +241,31 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       return settleDaily(db, dateParam(req.params.date), now());
     });
 
+    /** Private player counts for the owner. Wallet players only: guests never reach the database. */
+    app.get("/admin/stats", async (req) => {
+      requireAdmin(req);
+      const { rows } = await db.query(`
+        SELECT
+          (SELECT count(*) FROM players)::int AS players,
+          (SELECT count(*) FROM players WHERE created_at > $1::timestamptz - interval '7 days')::int AS new_7d,
+          (SELECT count(*) FROM players WHERE last_login_at > $1::timestamptz - interval '1 day')::int AS signed_in_24h,
+          (SELECT count(*) FROM players WHERE last_login_at > $1::timestamptz - interval '7 days')::int AS signed_in_7d,
+          (SELECT count(DISTINCT player_id) FROM runs WHERE created_at > $1::timestamptz - interval '7 days')::int AS played_7d,
+          (SELECT count(*) FROM runs WHERE created_at > $1::timestamptz - interval '7 days')::int AS runs_7d,
+          (SELECT count(*) FROM runs)::int AS runs_total`, [now()]);
+      const r = rows[0];
+      return {
+        players: r.players,
+        newLast7Days: r.new_7d,
+        signedInLast24h: r.signed_in_24h,
+        signedInLast7Days: r.signed_in_7d,
+        playedLast7Days: r.played_7d,
+        runsLast7Days: r.runs_7d,
+        runsTotal: r.runs_total,
+        at: now().toISOString(),
+      };
+    });
+
     app.post<{ Params: { season: string } }>("/admin/seasons/:season/settle", async (req) => {
       requireAdmin(req);
       return settleSeason(db, seasonParam(req.params.season), now());

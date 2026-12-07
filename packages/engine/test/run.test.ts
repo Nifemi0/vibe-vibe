@@ -69,7 +69,7 @@ describe("replay", () => {
         expect(r.summary.score).toBeGreaterThanOrEqual(0);
       }
     }
-  });
+  }, 20_000); // 25 full bot runs: ~5s on a CI runner, over the 5s default
 
   it("survives a JSON round trip of the action log", () => {
     const cfg = config({ seed: "json" });

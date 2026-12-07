@@ -40,6 +40,16 @@ describe("daily Market Seed", () => {
     expect((await ctx.app.inject({ method: "GET", url: "/seeds/not-a-date" })).statusCode).toBe(400);
   });
 
+  it("admin stats count wallet players and need the admin token", async () => {
+    expect((await ctx.app.inject({ method: "GET", url: "/admin/stats" })).statusCode).toBe(403);
+    const before = (await ctx.app.inject({ method: "GET", url: "/admin/stats", headers: auth("admin-secret") })).json();
+    await signIn(ctx);
+    const after = await ctx.app.inject({ method: "GET", url: "/admin/stats", headers: auth("admin-secret") });
+    expect(after.statusCode).toBe(200);
+    expect(after.json().players).toBe(before.players + 1);
+    expect(after.json().signedInLast24h).toBe(before.signedInLast24h + 1);
+  });
+
   it("admin routes need the admin token", async () => {
     expect((await ctx.app.inject({ method: "POST", url: "/admin/seeds/2026-12-04" })).statusCode).toBe(403);
     const ok = await ctx.app.inject({ method: "POST", url: "/admin/seeds/2026-12-04", headers: auth("admin-secret") });
@@ -50,7 +60,7 @@ describe("daily Market Seed", () => {
 });
 
 describe("ranked daily runs", () => {
-  it("commits turn by turn, verifies, ranks, awards VIBE, and allows only one attempt", async () => {
+  it("commits turn by turn, verifies, ranks, awards Degen Points, and allows only one attempt", async () => {
     const { token, address } = await signIn(ctx);
     const started = await startRun(token, { mode: "daily" });
     expect(started.statusCode).toBe(201);
@@ -122,7 +132,7 @@ describe("ranked daily runs", () => {
     expect(done.submit!.statusCode).toBe(200);
   });
 
-  it("a game update mid-run that breaks the run sets it aside without using up a VIBE slot", async () => {
+  it("a game update mid-run that breaks the run sets it aside without using up a earning slot", async () => {
     const { token } = await signIn(ctx);
     const me = (await ctx.app.inject({ method: "GET", url: "/me", headers: auth(token) })).json();
     const run = (await startRun(token, { mode: "free" })).json().run;
@@ -231,7 +241,7 @@ describe("ranked daily runs", () => {
 });
 
 describe("practice runs", () => {
-  it("custom seeds and past days are practice: replayed at the end, no VIBE", async () => {
+  it("custom seeds and past days are practice: replayed at the end, no Degen Points", async () => {
     const { token } = await signIn(ctx);
     const res = await startRun(token, { mode: "free", date: "2026-12-04" });
     expect(res.statusCode).toBe(201);
@@ -262,7 +272,7 @@ const fake = (over: Partial<RunSummary> & { bosses?: number }): RunSummary =>
   ({ status: "gameover", act: 1, floor: 1, floorsCleared: 0, capital: 0, score: 0, actions: 1, checksum: "x", breakdown: {} as never,
      stats: { bossesKilled: over.bosses ?? 0 } as never, ...over }) as RunSummary;
 
-describe("VIBE rules", () => {
+describe("Degen Points rules", () => {
 
   it("pays nothing for a run that dies early, and pays for bosses and wins", () => {
     expect(runVibe(fake({ floorsCleared: 1 }))).toBe(0);
@@ -270,7 +280,7 @@ describe("VIBE rules", () => {
     expect(runVibe(fake({ floorsCleared: 15, status: "victory", bosses: 1 }))).toBe(VIBE_RULES.base + VIBE_RULES.perActCleared + VIBE_RULES.winBonus);
   });
 
-  it("caps run VIBE at 5 runs per day, even when submitted in parallel", async () => {
+  it("caps run Degen Points at 5 runs per day, even when submitted in parallel", async () => {
     const { token } = await signIn(ctx);
     const me = (await ctx.app.inject({ method: "GET", url: "/me", headers: auth(token) })).json();
     const runIds: string[] = [];
@@ -352,7 +362,7 @@ describe("traders and acts", () => {
     const locked = await startRun(token, { mode: "free", ascension: 1 });
     expect(locked.statusCode).toBe(403);
     expect(locked.json().error).toBe("ascension_locked");
-    // A custom seed is practice (no VIBE), so any level is fine.
+    // A custom seed is practice (no Degen Points), so any level is fine.
     expect((await startRun(token, { mode: "free", seed: "practice", ascension: 15 })).statusCode).toBe(201);
     // A practice win unlocks nothing; a ranked win at A0 opens A1, and only A1.
     const win = (asc: number, entropy: string) =>
@@ -368,7 +378,7 @@ describe("traders and acts", () => {
     expect((await startRun(token, { mode: "free", ascension: 2 })).statusCode).toBe(403);
   });
 
-  it("counts every ranked run started today toward the VIBE run cap, finished or not", async () => {
+  it("counts every ranked run started today toward the Degen Points daily run cap, finished or not", async () => {
     const { token } = await signIn(ctx);
     const me = (await ctx.app.inject({ method: "GET", url: "/me", headers: auth(token) })).json();
     // Re-roll six Free Runs (each start abandons the last), then finish the seventh.
@@ -383,7 +393,7 @@ describe("traders and acts", () => {
     expect(early).toBe(VIBE_RULES.base);
   });
 
-  it("pays +10 VIBE per Ascension level on a win", () => {
+  it("pays +10 Degen Points per Ascension level on a win", () => {
     const win = { floorsCleared: 45, status: "victory", stats: { bossesKilled: 3 } } as unknown as RunSummary;
     expect(runVibe(win, 5) - runVibe(win, 0)).toBe(50);
   });

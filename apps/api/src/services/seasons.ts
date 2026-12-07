@@ -21,7 +21,7 @@ import { conflict, notFound } from "../errors.js";
 import { utcDate } from "../time.js";
 import { RANKED_RUNS_PER_DAY, rankedSlot } from "./slots.js";
 
-/** How many ranked runs a day count toward the season: the same slots as run VIBE. */
+/** How many ranked runs a day count toward the season: the same slots as run Degen Points. */
 export const SEASON_RUNS_PER_DAY = RANKED_RUNS_PER_DAY;
 
 export interface SeasonAward {
@@ -97,7 +97,7 @@ async function addPoints(
  * Season Points for a verified ranked run. Runs inside finalize's transaction, after the
  * replay is verified. The run counts in the season (and events) of the day it was STARTED
  * (the Daily date for Daily Runs), so holding a run open can't move it into a better event.
- * Only the player's first few ranked starts that day count, like run VIBE.
+ * Only the player's first few ranked starts that day count, like run Degen Points.
  */
 export async function awardRunSeason(q: Queryable, row: Record<string, any>, summary: RunSummary, now: Date): Promise<SeasonAward> {
   const config = row.config as RunConfig;
@@ -105,7 +105,7 @@ export async function awardRunSeason(q: Queryable, row: Record<string, any>, sum
   const season = seasonForDate(day);
   const none = (skipped: SeasonAward["skipped"]): SeasonAward => ({ season: season.number, points: 0, lines: [], items: [], skipped });
   if (season.number === 0) return none("preseason");
-  // Same per-player lock as run VIBE: parallel submits can't both pass the checks below.
+  // Same per-player lock as run Degen Points: parallel submits can't both pass the checks below.
   await q.query("SELECT pg_advisory_xact_lock(1, $1::int)", [row.player_id % 2_147_483_647]);
   await lockSeasonForAward(q, season.number);
   if (await isSettled(q, season.number)) return none("season_closed");

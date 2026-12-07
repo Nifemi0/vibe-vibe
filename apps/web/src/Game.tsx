@@ -446,7 +446,7 @@ export function Game() {
             <div className="panel-title">The game was updated</div>
             <div className="panel-sub">
               This run started on the old rules and can&apos;t carry on under the new ones. It won&apos;t count against your
-              VIBE runs for today.
+              Degen Points runs for today.
             </div>
             <div className="btn-row">
               <button type="button" className="btn" disabled={busy} onClick={() => lastCfg.current && void startRun(lastCfg.current)}>

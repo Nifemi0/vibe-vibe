@@ -77,14 +77,14 @@ function MapView({ run, onChoose }: { run: RunState; onChoose: (id: string) => v
 function SubmissionLine({ s }: { s: Submission }) {
   switch (s.state) {
     case "none":
-      return <div className="sub-line practice">Practice run, not ranked. Sign in with your wallet in the lobby to rank runs and earn VIBE.</div>;
+      return <div className="sub-line practice">Practice run, not ranked. Sign in with your wallet in the lobby to rank runs and earn Degen Points.</div>;
     case "submitting":
       return <div className="sub-line">Verifying your run on the server…</div>;
     case "verified":
       return (
         <div className="sub-line ok">
           ✓ Verified · score {s.score.toLocaleString()}
-          {s.vibe > 0 ? ` · +${s.vibe} VIBE` : ""}
+          {s.vibe > 0 ? ` · +${s.vibe} Degen Points` : ""}
           {s.sp > 0 ? ` · +${s.sp.toLocaleString()} SP` : ""}
           {s.items.length > 0 ? ` · 🎁 ${s.items.map((i) => item(i).name).join(", ")} unlocked` : ""}
         </div>

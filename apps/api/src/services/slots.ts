@@ -1,6 +1,6 @@
 import type { Queryable } from "../db/pool.js";
 
-/** Ranked runs a player can earn from per UTC day (run VIBE and Season Points). Nifemi approved 5. */
+/** Ranked runs a player can earn from per UTC day (run Degen Points and Season Points). Nifemi approved 5. */
 export const RANKED_RUNS_PER_DAY = 5;
 
 /**
