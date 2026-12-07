@@ -9,7 +9,7 @@ This repo holds the backend and the shared game rules. The Phaser front end will
 | Path | What it is |
 | --- | --- |
 | `packages/engine` (`@degen/engine`) | Deterministic, seeded game rules: cards, leverage, positions, enemies, map, run state, scoring, replay. Pure TypeScript with no I/O, so it runs the same in the browser and on the server. |
-| `apps/api` (`@degen/api`) | Fastify API: SIWE wallet sign-in, daily Market Seed from Chainlink prices, run start and submission with server-side replay, daily leaderboard, off-chain VIBE points in Postgres. |
+| `apps/api` (`@degen/api`) | Fastify API: SIWE wallet sign-in, daily Market Seed from Chainlink prices, run start and submission with server-side replay, daily leaderboard, off-chain Degen Points in Postgres. |
 
 ## Quick start
 
@@ -28,9 +28,9 @@ npm test                                  # engine + API tests (API tests need d
 2. The client runs the game with `@degen/engine`: `createRun(config)`, then `step(state, action)` for every input, recording each action.
 3. **Ranked runs are sealed.** Shuffles, draws, enemy volatility and event gambles don't come from the seed: before every move that needs fresh randomness (entering a room, ending a turn, an event choice) the client sends its uncommitted actions plus that move to `POST /runs/:id/actions`, and only then does the server reveal that move's entropy (an HMAC of a per-run secret). So nobody can simulate ahead, take a move back, or reload to retry; a reload resumes from the last committed turn. The map, encounters, card rewards and shops still come from the seed, so every daily player walks the same dungeon.
 4. At the end it sends the whole action list (and optionally `summarize(state).checksum`) to `POST /runs/:id/submit`. The committed part must match what the server stored, and the rest can't contain moves that needed entropy.
-5. The server replays the whole run with the same engine, checking every entropy value. Only finished runs that replay cleanly (and match the checksum, if sent) are verified, ranked and paid VIBE. An illegal action anywhere rejects the run for good. A run that ends inside a commit (death at end of turn) is verified right there; re-submitting the same log just returns the result.
+5. The server replays the whole run with the same engine, checking every entropy value. Only finished runs that replay cleanly (and match the checksum, if sent) are verified, ranked and paid Degen Points. An illegal action anywhere rejects the run for good. A run that ends inside a commit (death at end of turn) is verified right there; re-submitting the same log just returns the result.
 
-Free Runs on a custom seed or a past day's seed are **practice**: anyone can solve those offline, so they're replayed once at the end and never pay VIBE.
+Free Runs on a custom seed or a past day's seed are **practice**: anyone can solve those offline, so they're replayed once at the end and never pay Degen Points.
 
 Because rules changes break old replays, every run stores `RULES_VERSION`; bump it in `packages/engine/src/index.ts` whenever a rules change would change the outcome of the same actions.
 
@@ -56,15 +56,15 @@ Content lives in `packages/engine/src/content/` as data (cards, enemies, relics,
 
 | Method | Path | Auth | Notes |
 | --- | --- | --- | --- |
-| GET | `/health`, `/rules` | | Rules version, VIBE rules, chain id |
+| GET | `/health`, `/rules` | | Rules version, Degen Points rules, chain id |
 | POST | `/auth/nonce` | | SIWE nonce plus the domain/uri/chainId to sign for |
 | POST | `/auth/verify` | | `{ message, signature }` → `{ token }` (Bearer, HS256) |
-| GET | `/me`, `/me/vibe` | Bearer | Address, VIBE balance and history |
+| GET | `/me`, `/me/vibe` | Bearer | Address, Degen Points balance and history |
 | GET | `/seeds/:date\|today` | | Market Seed: seed, nonce, price snapshot, modifiers (all public, so anyone can recompute them) |
 | POST | `/runs` | Bearer | `{ mode: "daily" }` (one ranked attempt per day; reload resumes) or `{ mode: "free", seed?, date?, ascension? }` |
 | GET | `/runs/:id` | owner, or public once verified | Verified runs include their action log (daily runs only once the day is settled) |
 | POST | `/runs/:id/actions` | Bearer | Ranked runs: `{ from, actions }` → `{ committed, entropy? }` (entropy for the last action) |
-| POST | `/runs/:id/submit` | Bearer | `{ actions, checksum? }` → verified summary and VIBE awarded |
+| POST | `/runs/:id/submit` | Bearer | `{ actions, checksum? }` → verified summary and Degen Points awarded |
 | GET | `/leaderboard/daily/:date\|today` | | `?limit&offset` |
 | POST | `/admin/seeds/:date` | `ADMIN_TOKEN` | Build a day's seed |
 | POST | `/admin/daily/:date/settle` | `ADMIN_TOKEN` | Pay out a finished day's leaderboard (idempotent) |
@@ -80,12 +80,12 @@ Scheduled jobs: on Vercel, `apps/web/vercel.json` runs `/api/cron/daily` at 00:0
 
 The Daily Market is built from real prices: Chainlink feeds on Robinhood Chain mainnet (chain 4663) for NVDA, AAPL, GOOGL, TSLA, AMZN, ETH and BTC (addresses in `apps/api/src/market/feeds.ts`). Each feed is read **as of 00:00 UTC** that day and 24 hours earlier, by binary search over its rounds, so the result doesn't depend on when the server asked; the round ids and update times are published in the snapshot (`/seeds/:date`), so anyone can check them on-chain and recompute the modifiers and seed. The stock feeds are 24/5: when the 24h window falls on a closed market, stocks read flat and only crypto moves. If the feeds can't be read, the API answers 503 and stores nothing (no fake-price day); the next request or the cron tries again.
 
-`PRICE_SOURCE` defaults to `chainlink` when `NODE_ENV=production` and `stub` (deterministic fake prices per date) otherwise. Prices only change gameplay (volatility, sector rooms, Market Event room) and season market events; they never change VIBE payouts.
+`PRICE_SOURCE` defaults to `chainlink` when `NODE_ENV=production` and `stub` (deterministic fake prices per date) otherwise. Prices only change gameplay (volatility, sector rooms, Market Event room) and season market events; they never change Degen Points payouts.
 
 ### Seasons
 
-Four-week seasons from 2026-12-07 (`packages/engine/src/seasons.ts`, shared by server and client and outside the rules, so they never change a replay). Season Points (SP) come only from server-verified ranked runs: score / 10, +50 for a Daily Run with 5+ floors, +25 per Ascension level on a win, plus event bonuses, for the same first 5 ranked starts per player per UTC day as VIBE. Daily placement adds SP when the day is settled (top 1%: 300, top 10%: 100). A run counts in the season and events of the day it started. Weekly events rotate (Opening Bell, Leverage Week, Elite Hunt, Closing Bell) and each has a one-time locker goal; market events (Flash Crash on a wild day, a Big Mover day) come from the real Daily Market and only boost that day's Daily Run. Tiers (Bronze 300, Silver 1,500, Gold 4,000, Diamond 9,000 SP) grant that season's locker items as you reach them. A day after a season ends it is settled: standings freeze, the top 10 at Silver or better get a trophy, #1 gets the crown with 10+ players, and late points stop. Each new season starts everyone at 0 SP; VIBE, Ascension unlocks and locker items carry over.
+Four-week seasons from 2026-12-07 (`packages/engine/src/seasons.ts`, shared by server and client and outside the rules, so they never change a replay). Season Points (SP) come only from server-verified ranked runs: score / 10, +50 for a Daily Run with 5+ floors, +25 per Ascension level on a win, plus event bonuses, for the same first 5 ranked starts per player per UTC day as Degen Points. Daily placement adds SP when the day is settled (top 1%: 300, top 10%: 100). A run counts in the season and events of the day it started. Weekly events rotate (Opening Bell, Leverage Week, Elite Hunt, Closing Bell) and each has a one-time locker goal; market events (Flash Crash on a wild day, a Big Mover day) come from the real Daily Market and only boost that day's Daily Run. Tiers (Bronze 300, Silver 1,500, Gold 4,000, Diamond 9,000 SP) grant that season's locker items as you reach them. A day after a season ends it is settled: standings freeze, the top 10 at Silver or better get a trophy, #1 gets the crown with 10+ players, and late points stop. Each new season starts everyone at 0 SP; Degen Points, Ascension unlocks and locker items carry over.
 
-### VIBE (off-chain points)
+### Degen Points (off-chain points)
 
 `vibe_ledger` is append-only with an idempotency key per award; the balance is the sum. Ranked runs that clear at least 5 floors pay 5, plus 5 per act boss beaten, plus 20 for a win, for the first 5 paying runs per player per UTC day (practice runs pay nothing). Daily settlement pays #1: 1,000 (only with 10+ players; otherwise the top 1% prize), top 1%: 200, top 10%: 50, and only to runs that cleared at least 5 floors. On-chain claims (EIP-712 vouchers) come later.

@@ -3,7 +3,7 @@ import { scoreRun, seasonItems } from "@degen/engine";
 
 /**
  * Local profile, progression and cosmetics. Everything here is client-side and cosmetic only;
- * it never touches the rules engine, so it can't affect replays or VIBE rewards.
+ * it never touches the rules engine, so it can't affect replays or Degen Points rewards.
  * When X / wallet sign-in lands, this is what gets synced to the server.
  */
 

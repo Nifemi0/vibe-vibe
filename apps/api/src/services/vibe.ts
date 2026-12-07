@@ -14,7 +14,7 @@ export const VIBE_RULES = {
   winBonus: 20,
   /** Extra per Ascension level on a win (design: +10 per level). */
   perAscensionWin: 10,
-  /** Only the first N ranked runs a player starts each UTC day (finished or abandoned) can earn run VIBE. */
+  /** Only the first N ranked runs a player starts each UTC day (finished or abandoned) can earn run Degen Points. */
   runsPerDay: RANKED_RUNS_PER_DAY,
   daily: {
     first: 1000,
@@ -22,7 +22,7 @@ export const VIBE_RULES = {
     top10pct: 50,
     /** Daily payouts need a real run: at least this many floors cleared. */
     minFloors: 5,
-    /** The 1,000 VIBE first prize needs a real field; with fewer players #1 gets the top 1% prize. */
+    /** The 1,000 Degen Points first prize needs a real field; with fewer players #1 gets the top 1% prize. */
     minPlayersForFirst: 10,
   },
 } as const;
@@ -59,7 +59,7 @@ export async function history(q: Queryable, playerId: number, limit = 50) {
   return r.rows.map((x) => ({ amount: x.amount, reason: x.reason, ref: x.ref, createdAt: (x.created_at as Date).toISOString() }));
 }
 
-/** VIBE for finishing a run, before the daily cap. Prices never affect this. */
+/** Degen Points for finishing a run, before the daily cap. Prices never affect this. */
 export function runVibe(summary: RunSummary, ascension = 0): number {
   if (summary.floorsCleared < VIBE_RULES.minFloors) return 0;
   const win = summary.status === "victory" ? VIBE_RULES.winBonus + ascension * VIBE_RULES.perAscensionWin : 0;
@@ -67,7 +67,7 @@ export function runVibe(summary: RunSummary, ascension = 0): number {
 }
 
 /**
- * Award run VIBE if the player is still under today's cap. Must run inside a
+ * Award run Degen Points if the player is still under today's cap. Must run inside a
  * transaction; takes a per-player lock so parallel submissions can't beat the cap.
  */
 export async function awardRunVibe(q: Queryable, playerId: number, runId: string, summary: RunSummary, now: Date, ascension = 0): Promise<number> {
@@ -113,7 +113,7 @@ export async function settleDaily(db: Db, date: string, now = new Date()): Promi
     const awards: Settlement["awards"] = [];
     for (const row of ranked.rows as { player_id: number; rank: number; floors_cleared: number }[]) {
       if (row.floors_cleared < rules.minFloors) continue;
-      // Season Points for placing well (same 5+ floor bar as the VIBE prizes).
+      // Season Points for placing well (same 5+ floor bar as the Degen Points prizes).
       const sp = row.rank <= top1 ? SP_RULES.dailyTop1pct : row.rank <= top10 ? SP_RULES.dailyTop10pct : 0;
       if (sp) await awardDailyPlacement(c, date, row.player_id, sp, row.rank, now);
       const amount =

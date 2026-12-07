@@ -70,7 +70,7 @@ function ProfileCard({ profile, onRename, wallet, season }: { profile: Profile; 
           <div className="sub">
             {wallet.auth ? (
               <>
-                <span className="addr">{shortAddress(wallet.auth.address)}</span> · <b>{wallet.me?.vibe ?? "…"} VIBE</b>
+                <span className="addr">{shortAddress(wallet.auth.address)}</span> · <b>{wallet.me?.vibe ?? "…"} Degen Points</b>
               </>
             ) : (
               "Guest trader · progress saved on this device"
@@ -80,7 +80,7 @@ function ProfileCard({ profile, onRename, wallet, season }: { profile: Profile; 
       </div>
       {wallet.auth ? (
         <div className="signed">
-          <span className="dot" /> Signed in · runs are ranked and earn VIBE
+          <span className="dot" /> Signed in · runs are ranked and earn Degen Points
           <button type="button" className="link" onClick={wallet.onSignOut}>
             Sign out
           </button>

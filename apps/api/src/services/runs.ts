@@ -80,7 +80,7 @@ export interface RunRecord {
   config: RunConfig;
   rulesVersion: string;
   status: "active" | "verified" | "rejected" | "abandoned";
-  /** Ranked runs use sealed server entropy and can earn VIBE; others are practice. */
+  /** Ranked runs use sealed server entropy and can earn Degen Points; others are practice. */
   ranked: boolean;
   createdAt: string;
   submittedAt: string | null;
@@ -136,7 +136,7 @@ export async function ascensionUnlocked(db: Queryable, playerId: number): Promis
   return best === null || best === undefined ? 0 : Math.min(MAX_ASCENSION, best + 1);
 }
 
-/** Why a run was set aside by a game update (it doesn't use up a VIBE slot). */
+/** Why a run was set aside by a game update (it doesn't use up a earning slot). */
 export const RULES_CHANGED = "rules_changed";
 
 /**
@@ -181,7 +181,7 @@ async function staleRunError(db: Db, runId: string): Promise<HttpError> {
   const up = await upgradeRun(db, runId);
   return up.resumable
     ? conflict(RULES_CHANGED, "The game was updated. Your run continues from your last saved move.", { resumable: true, actions: up.actions })
-    : conflict(RULES_CHANGED, "The game was updated and this run can't continue under the new rules. It won't count against your VIBE runs.", { resumable: false });
+    : conflict(RULES_CHANGED, "The game was updated and this run can't continue under the new rules. It won't count against your Degen Points runs for today.", { resumable: false });
 }
 
 /** Upgrade the run first if an update landed mid-run (outside the caller's transaction). */
@@ -274,7 +274,7 @@ export async function startRun(
   };
   return withTx(db, async (c) => {
     // One active Free Run at a time: starting another abandons the last.
-    // A run an update already made stale is set aside for free (it doesn't use up a VIBE slot).
+    // A run an update already made stale is set aside for free (it doesn't use up a earning slot).
     await c.query(
       `UPDATE runs SET status = 'abandoned', reject_reason = CASE WHEN rules_version <> $2 THEN $3 ELSE reject_reason END
        WHERE player_id = $1 AND mode = 'free' AND status = 'active'`,
@@ -402,7 +402,7 @@ export async function commitActions(
  * Finish a run. The client sends its whole log. For ranked runs the committed part must
  * match what the server stored, and the rest can't contain moves that need entropy.
  * Practice runs have nothing committed and are simply replayed.
- * Only matching, finished runs count for leaderboards and VIBE.
+ * Only matching, finished runs count for leaderboards and Degen Points.
  */
 export async function submitRun(
   db: Db,
@@ -458,7 +458,7 @@ export async function submitRun(
 
 /**
  * Replay the whole log from scratch (checking every entropy value), store the verified
- * result and award VIBE.
+ * result and award Degen Points.
  */
 async function finalize(
   c: Queryable,
@@ -494,7 +494,7 @@ async function finalize(
      WHERE id = $1 RETURNING *`,
     [row.id, now, JSON.stringify(actions), actions.length, summary.status, summary.score, summary.floorsCleared, JSON.stringify(summary), summary.checksum],
   );
-  // Practice runs (custom or past seeds) never earn VIBE.
+  // Practice runs (custom or past seeds) never earn Degen Points.
   if (config.entropy !== "server") return { run: toRecord(upd.rows[0]), summary, vibeAwarded: 0 };
   const vibeAwarded = await awardRunVibe(c, row.player_id, row.id, summary, now, config.ascension);
   const season = await awardRunSeason(c, row, summary, now);
