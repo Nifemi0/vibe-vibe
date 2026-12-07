@@ -172,7 +172,7 @@ function combatAction(run: RunState, rng: RngState): Action {
   if (!c.leverageShiftedThisTurn) {
     const hasAttack = c.hand.some((uid) => getCard(findCard(run, uid).id).type === "order");
     if (c.leverageIndex === 0 && incoming === 0 && hasAttack && nextFloat(rng) < 0.7) return { type: "shift_leverage", dir: "up" };
-    if (c.leverageIndex > 0 && incoming > c.hedge + 6) return { type: "shift_leverage", dir: "down" };
+    if (c.leverageIndex > 0 && !c.leverageRaisedThisTurn && incoming > c.hedge + 6) return { type: "shift_leverage", dir: "down" };
   }
 
   const base = evaluate(run);
@@ -218,7 +218,7 @@ function candidateActions(run: RunState): Action[] {
   }
   if (!c.leverageShiftedThisTurn) {
     if (c.leverageIndex < LEVERAGE_STEPS.length - 1) out.push({ type: "shift_leverage", dir: "up" });
-    if (c.leverageIndex > 0) out.push({ type: "shift_leverage", dir: "down" });
+    if (c.leverageIndex > 0 && !c.leverageRaisedThisTurn) out.push({ type: "shift_leverage", dir: "down" });
   }
   return out;
 }
