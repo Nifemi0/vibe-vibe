@@ -40,6 +40,16 @@ describe("daily Market Seed", () => {
     expect((await ctx.app.inject({ method: "GET", url: "/seeds/not-a-date" })).statusCode).toBe(400);
   });
 
+  it("admin stats count wallet players and need the admin token", async () => {
+    expect((await ctx.app.inject({ method: "GET", url: "/admin/stats" })).statusCode).toBe(403);
+    const before = (await ctx.app.inject({ method: "GET", url: "/admin/stats", headers: auth("admin-secret") })).json();
+    await signIn(ctx);
+    const after = await ctx.app.inject({ method: "GET", url: "/admin/stats", headers: auth("admin-secret") });
+    expect(after.statusCode).toBe(200);
+    expect(after.json().players).toBe(before.players + 1);
+    expect(after.json().signedInLast24h).toBe(before.signedInLast24h + 1);
+  });
+
   it("admin routes need the admin token", async () => {
     expect((await ctx.app.inject({ method: "POST", url: "/admin/seeds/2026-12-04" })).statusCode).toBe(403);
     const ok = await ctx.app.inject({ method: "POST", url: "/admin/seeds/2026-12-04", headers: auth("admin-secret") });

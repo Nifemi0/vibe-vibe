@@ -66,6 +66,7 @@ Content lives in `packages/engine/src/content/` as data (cards, enemies, relics,
 | POST | `/runs/:id/actions` | Bearer | Ranked runs: `{ from, actions }` → `{ committed, entropy? }` (entropy for the last action) |
 | POST | `/runs/:id/submit` | Bearer | `{ actions, checksum? }` → verified summary and Degen Points awarded |
 | GET | `/leaderboard/daily/:date\|today` | | `?limit&offset` |
+| GET | `/admin/stats` | `ADMIN_TOKEN` | Signed-in player and run counts (the `/admin` page shows them) |
 | POST | `/admin/seeds/:date` | `ADMIN_TOKEN` | Build a day's seed |
 | POST | `/admin/daily/:date/settle` | `ADMIN_TOKEN` | Pay out a finished day's leaderboard (idempotent) |
 | GET | `/seasons/:n\|current` | | Season dates, today's events (weekly + market), tiers, reward items |
